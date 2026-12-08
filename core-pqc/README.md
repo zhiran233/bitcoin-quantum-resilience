@@ -6,7 +6,7 @@ The C++ patch implements native witness-v2 Merkle commitment checks and dispatch
 
 The patch reuses TapLeaf, TapBranch and tapscript for the BIP 360 container. The PQC leaf requires exactly four witness elements, 1–128 Merkle siblings and control byte `0xc5`. It rejects annexes and dispatches `0xc4` before the generic depth-zero success rule. Primary and recovery leaves both use ML-DSA-65.
 
-Core enforces the 16,777,216-byte transaction and aggregate block message budget independently of the script execution cache. The block assembler also accounts for this budget when choosing mempool chunks. Message prefixes are bounded before allocation, computed once per transaction and reused across input checks.
+Core enforces the 16,777,216-byte transaction and aggregate block message budget independently of the script execution cache, deferring block script check dispatch until cumulative block budgets pass. Verified `0xc4` inputs populate Core's `SignatureCache` (keyed over a precomputed prefix digest, input index and leaf hash) so mempool policy-to-consensus rechecks do not repeat ML-DSA verification or copy full transcripts. The block assembler also accounts for this budget when choosing mempool chunks. Message prefixes are bounded before allocation, computed once per transaction (including `force=true` precomputation) and reused across input checks.
 
 ## Build
 
