@@ -128,3 +128,5 @@ This document is licensed under the BSD 3-Clause License.
 - [BIP 341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)
 - [FIPS 204](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf)
 - [Witness-v3 ML-DSA-65 proposal](https://github.com/echelonlabsresearch/bip-pq-witness-v3/blob/7bbfb294337201eb7273692110b1d137e07d3e40/bip-pq-witness-v3.mediawiki)
+
+<!-- TODO: address #2398 review -->
