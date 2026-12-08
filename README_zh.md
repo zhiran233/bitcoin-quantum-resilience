@@ -1,4 +1,4 @@
-# Bitcoin 抗量子韧性
+# Bitcoin 抗量子攻击
 
 [English](README.md) | [中文](README_zh.md)
 
