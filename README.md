@@ -1,5 +1,7 @@
 # Bitcoin Quantum Resilience
 
+[English](README.md) | [中文](README_zh.md)
+
 *Post-quantum transaction authorization for BTC using P2MR and ML-DSA-65.*
 
 Discussion: https://groups.google.com/g/bitcoindev/c/grlb67pHBzc
