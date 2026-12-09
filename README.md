@@ -153,21 +153,21 @@ The BIP specifies the BSD 3-Clause license.
         <a href="https://github.com/mjamiv">
             <img src="https://avatars.githubusercontent.com/u/142179942?v=4" width="100;" alt="mjamiv"/>
             <br />
-            <sub><b>mjamiv</b></sub>
+            <sub><b>Mjamiv</b></sub>
         </a>
     </td>
     <td align="center">
         <a href="https://github.com/weisssschnee">
             <img src="https://avatars.githubusercontent.com/u/125790657?v=4" width="100;" alt="weisssschnee"/>
             <br />
-            <sub><b>weisssschnee</b></sub>
+            <sub><b>Weisssschnee</b></sub>
         </a>
     </td>
     <td align="center">
         <a href="https://github.com/zjb0711">
             <img src="https://avatars.githubusercontent.com/u/141310580?v=4" width="100;" alt="zjb0711"/>
             <br />
-            <sub><b>zjb0711</b></sub>
+            <sub><b>Zjb0711</b></sub>
         </a>
     </td>
     <td align="center">
