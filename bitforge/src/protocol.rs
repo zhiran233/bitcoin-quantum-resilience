@@ -3,7 +3,7 @@ use fips204::{
     traits::{SerDes, Signer, Verifier},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 
 pub type Hash = [u8; 32];
 pub type Result<T> = std::result::Result<T, String>;
@@ -17,6 +17,14 @@ pub fn hash(data: &[u8]) -> Hash {
 }
 pub fn hash2(data: &[u8]) -> Hash {
     hash(&hash(data))
+}
+fn transcript_hash(tag: &[u8], data: &[u8]) -> [u8; 48] {
+    let mut h = Sha384::new();
+    h.update(b"Bitcoin-P2MR-MLDSA65/");
+    h.update(tag);
+    h.update([0]);
+    h.update(data);
+    h.finalize().into()
 }
 pub fn tagged(tag: &[u8], data: &[u8]) -> Hash {
     let t = hash(tag);
@@ -130,21 +138,38 @@ impl Tx {
         if spent.len() != self.inputs.len() || spent.is_empty() {
             return Err("spent output count".into());
         }
-        let mut out = Vec::with_capacity(80 + self.inputs.len() * 90 + self.outputs.len() * 44);
+        let mut prevouts = Vec::new();
+        let mut amounts = Vec::new();
+        let mut script_pubkeys = Vec::new();
+        let mut sequences = Vec::new();
+        compact(self.inputs.len(), &mut prevouts);
+        compact(self.inputs.len(), &mut amounts);
+        compact(self.inputs.len(), &mut script_pubkeys);
+        compact(self.inputs.len(), &mut sequences);
+        for (input, output) in self.inputs.iter().zip(spent) {
+            prevouts.extend_from_slice(&input.prev.txid);
+            prevouts.extend_from_slice(&input.prev.index.to_le_bytes());
+            amounts.extend_from_slice(&output.value.to_le_bytes());
+            bytes(&output.script, &mut script_pubkeys);
+            sequences.extend_from_slice(&input.sequence.to_le_bytes());
+        }
+        let mut outputs = Vec::new();
+        compact(self.outputs.len(), &mut outputs);
+        for output in &self.outputs {
+            output.encode(&mut outputs);
+        }
+
+        let mut out = Vec::with_capacity(320);
         out.extend_from_slice(b"Bitcoin-P2MR-MLDSA65-TX\0");
         out.extend_from_slice(&self.version.to_le_bytes());
         out.extend_from_slice(&self.lock_time.to_le_bytes());
         compact(self.inputs.len(), &mut out);
-        for (i, o) in self.inputs.iter().zip(spent) {
-            out.extend_from_slice(&i.prev.txid);
-            out.extend_from_slice(&i.prev.index.to_le_bytes());
-            o.encode(&mut out);
-            out.extend_from_slice(&i.sequence.to_le_bytes());
-        }
+        out.extend_from_slice(&transcript_hash(b"prevouts", &prevouts));
+        out.extend_from_slice(&transcript_hash(b"amounts", &amounts));
+        out.extend_from_slice(&transcript_hash(b"scriptPubKeys", &script_pubkeys));
+        out.extend_from_slice(&transcript_hash(b"sequences", &sequences));
         compact(self.outputs.len(), &mut out);
-        for o in &self.outputs {
-            o.encode(&mut out);
-        }
+        out.extend_from_slice(&transcript_hash(b"outputs", &outputs));
         Ok(out)
     }
 }

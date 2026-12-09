@@ -14,7 +14,7 @@ Bitcoin Quantum Resilience 提出了一个 Bitcoin 协议扩展，允许所有�
 
 ## Bitcoin Core原生regtest
 
-[Core 共识原型](core-pqc/README.md) 让打过补丁的 `bitcoind` 直接验证 P2MR/PQC 签名。它包括三节点 P2P 测试、原生 C++ 互操作性检查、区块消息预算以及[实测的 Core 成本](core-pqc/results/REPORT.md)。
+[Core 共识原型](core-pqc/README.md) 让打过补丁的 `bitcoind` 直接验证 P2MR/PQC 签名。它包括三节点 P2P 测试、原生 C++ 互操作性检查、线性的 SHA-384 交易承诺以及[实测的 Core 成本](core-pqc/results/REPORT.md)。
 
 ```bash
 python3.13 core-pqc/tools/build.py
@@ -45,7 +45,7 @@ P2MR 输出对一个花费路径树进行承诺。本提案将叶子版本 `0xc4
 | 签名 | FIPS 204 ML-DSA-65，3,309 字节 |
 | 公钥 | 1,952 字节 |
 | 叶子内容 | `SHA256(public_key)` |
-| 签名消息 | 规范化交易转录（transcript），使用纯 ML-DSA 签名 |
+| 签名消息 | 固定大小的规范化交易承诺，使用纯 ML-DSA 签名 |
 | 上下文 | `Bitcoin-P2MR-MLDSA65` |
 | 交易承诺 | 所有输入、花费金额与脚本、序列号、输出、输入索引以及叶子哈希 |
 | 花费模式 | 仅 ALL，无 annex |

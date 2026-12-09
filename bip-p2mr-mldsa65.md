@@ -54,27 +54,48 @@ An annex is not permitted for this leaf. The verifier MUST reject any other witn
 
 ### Signature message
 
-For transaction `tx` spending input `j`, let `spent[i]` be the full `CTxOut` referenced by input `i`. The verifier must have every `spent[i]` from the UTXO set. Define `M` as:
+For transaction `tx` spending input `j`, let `spent[i]` be the full `CTxOut` referenced by input `i`. The verifier must have every `spent[i]` from the UTXO set. Define five 48-byte digests:
 
 ```
-  ASCII("Bitcoin-P2MR-MLDSA65-TX") || 0x00
-  || uint32_le(tx.version)
-  || uint32_le(tx.nLockTime)
-  || CompactSize(len(tx.vin))
-  || for each input i in order:
-       tx.vin[i].prevout.hash (32 wire-order bytes)
-       || uint32_le(tx.vin[i].prevout.n)
-       || uint64_le(spent[i].nValue)
-       || CompactSize(len(spent[i].scriptPubKey))
-       || spent[i].scriptPubKey
-       || uint32_le(tx.vin[i].nSequence)
-  || CompactSize(len(tx.vout))
-  || for each output o in order: CTxOut(o)
-  || uint32_le(j)
-  || tapleaf_hash
+  H_prevouts = SHA384(
+      ASCII("Bitcoin-P2MR-MLDSA65/prevouts") || 0x00
+      || CompactSize(len(tx.vin))
+      || for each input i: tx.vin[i].prevout.hash || uint32_le(tx.vin[i].prevout.n))
+
+  H_amounts = SHA384(
+      ASCII("Bitcoin-P2MR-MLDSA65/amounts") || 0x00
+      || CompactSize(len(tx.vin))
+      || for each input i: uint64_le(spent[i].nValue))
+
+  H_scriptPubKeys = SHA384(
+      ASCII("Bitcoin-P2MR-MLDSA65/scriptPubKeys") || 0x00
+      || CompactSize(len(tx.vin))
+      || for each input i:
+           CompactSize(len(spent[i].scriptPubKey)) || spent[i].scriptPubKey)
+
+  H_sequences = SHA384(
+      ASCII("Bitcoin-P2MR-MLDSA65/sequences") || 0x00
+      || CompactSize(len(tx.vin))
+      || for each input i: uint32_le(tx.vin[i].nSequence))
+
+  H_outputs = SHA384(
+      ASCII("Bitcoin-P2MR-MLDSA65/outputs") || 0x00
+      || CompactSize(len(tx.vout))
+      || for each output o: CTxOut(o))
+
+  M =
+      ASCII("Bitcoin-P2MR-MLDSA65-TX") || 0x00
+      || uint32_le(tx.version)
+      || uint32_le(tx.nLockTime)
+      || CompactSize(len(tx.vin))
+      || H_prevouts || H_amounts || H_scriptPubKeys || H_sequences
+      || CompactSize(len(tx.vout))
+      || H_outputs
+      || uint32_le(j)
+      || tapleaf_hash
 ```
 
-`tapleaf_hash` is the 32-byte BIP 360 `TapLeaf` hash of version `0xc4` and the 32-byte leaf script. The spending input's script witness, all other witnesses, and transaction marker and flag are not serialized into `M`. The input list binds all prevouts, spent amounts, spent scripts, and sequences. The output list binds every output. The input index and tapleaf hash bind the signature to this particular input and leaf.
+Each digest uses the 48-byte SHA-384 output without truncation. The tag strings shown above are followed by one `0x00` byte; each digest commits to its field's ordered list and count. `tapleaf_hash` is the 32-byte BIP 360 `TapLeaf` hash of version `0xc4` and the 32-byte leaf script. The spending input's script witness, all other witnesses, and transaction marker and flag are not serialized into `M`. The five digests bind all prevouts, spent amounts, spent scripts, sequences, and outputs. The input index and tapleaf hash bind the signature to this particular input and leaf. Every `M` is fixed-size apart from the one- or three-byte CompactSize encodings of the input and output counts, so hashing messages for all inputs in a transaction is O(n), rather than O(n²).
 
 The signer computes `ML-DSA.Sign(sk, M, ctx)` and places the 3,309-byte signature in the witness. The verifier computes `ML-DSA.Verify(pk, M, signature, ctx)`. This is the pure FIPS 204 interface; the message is not first reduced to a 32-byte Bitcoin sighash. The context is exactly the ASCII bytes in the constants table.
 
@@ -82,15 +103,21 @@ The signer computes `ML-DSA.Sign(sk, M, ctx)` and places the 3,309-byte signatur
 
 Each valid `0xc4` input contains one ML-DSA-65 signature and one public key. Existing block-weight accounting charges their serialized witness bytes. A single valid signature and public key require at least 5,261 witness bytes before the script, control block and length prefixes, so block weight limits the number of verifications. Implementations MUST perform all structural checks and the SHA-256 public-key commitment check before the ML-DSA verification. Merkle depth is at most 128. No additional signature opcodes execute in this leaf.
 
-The total length of messages `M` verified for all `0xc4` inputs in a block MUST NOT exceed 16,777,216 bytes, independently of signature caching. Count the length once for every such input. Reject a block exceeding this limit before performing its ML-DSA verifications. This bounds repeated hashing when a transaction has many inputs; the complete transcript is otherwise hashed once per signature. The reference transaction validator enforces the corresponding per-transaction bound. This resource rule is additional to Bitcoin's existing transaction and block validation.
+The total length of messages `M` verified for all `0xc4` inputs in a block MUST NOT exceed 16,777,216 bytes, independently of signature caching. Count the fixed message length once for every such input and reject a block exceeding the limit before performing its ML-DSA verifications. With the fixed-size message and existing 4,000,000 WU block-weight limit, this ceiling cannot bind for a weight-valid block; it is retained as a defensive resource bound. The five field hashes and per-input messages together require O(n) hashing for a transaction, so no additional per-transaction input bound or standardness rule is required.
 
 ## Rationale
 
-Pure ML-DSA signs the canonical transaction transcript and avoids an application-level 256-bit transaction digest. The full input and output lists yield one simple ALL-only signature mode, including all spent amounts and scripts needed by offline signers. Fixed-format native leaf verification accommodates multi-kilobyte ML-DSA objects without changing Tapscript's stack rules. P2MR allows a separate post-quantum recovery leaf in the same output.
+Pure ML-DSA signs a canonical transaction message and avoids an application-level 256-bit transaction digest. The five SHA-384 field commitments preserve at least 192 bits of generic classical collision strength per committed list while making the signed message constant-size per input. The full input and output commitments yield one simple ALL-only signature mode, including all spent amounts and scripts needed by offline signers. This intentionally excludes `SIGHASH_NONE`, `SIGHASH_SINGLE`, `ANYONECANPAY` PSBT marketplaces, interactive CoinJoins that add inputs after signing, and other flows that need to modify the transaction after a signature is created; such modes require a future leaf version.
+
+The fixed witness makes this leaf expensive in block space: a 1-input, 2-output spend is about 5,885 WU, compared with about 616 WU for a P2TR key-path spend (about 9.6 times the weight). If a block contained only transactions of either type, this corresponds to roughly 680 versus 6,500 transactions per block. ML-DSA-65 is selected over Category 2 ML-DSA-44 to provide a more conservative, approximately 192-bit classical security benchmark for long-lived UTXOs without ML-DSA-87's larger footprint. The fixed `0xc4` rule does not preclude lighter schemes in a future leaf version.
+
+ML-DSA is stateless: signing does not consume or update per-key state. Consequently, pre-signed transactions such as Lightning commitments, vault transactions, and offline PSBTs do not carry the key-reuse risks associated with stateful hash-based signature schemes.
 
 ## Backward Compatibility
 
 This BIP restricts a previously undefined P2MR leaf version and is a soft fork relative to BIP 360. It requires BIP 360 to activate first. Older nodes that implement P2MR but do not implement this BIP treat the `0xc4` leaf as an unknown leaf version; upgraded nodes accept only spends satisfying this rule. Wallets MUST NOT fund these leaves before activation. Activation parameters belong to the deployment proposal.
+
+The ALL-only commitment prevents transaction mutation after signing. In particular, wallets cannot use this leaf for `SIGHASH_NONE`, `SIGHASH_SINGLE`, `ANYONECANPAY` PSBT marketplace flows, or interactive CoinJoins and input addition after signatures are produced. Support for those workflows would require a separately specified future leaf version.
 
 ## Security Considerations
 
@@ -115,7 +142,7 @@ primary_public_key = 0x22 repeated 1952 times
 recovery_public_key = 0x33 repeated 1952 times
 leaf_script = ba118867d8dae627389f32117ee64b1515713965e5694250971804293345354d
 p2mr_scriptPubKey = 522045a33df03d18916ea6038d703340e39244cae904130f7af3b5b1e0f73af95db1
-message = 426974636f696e2d50324d522d4d4c44534136352d545800020000000000000001111111111111111111111111111111111111111111111111111111111111111101000000a08601000000000022522045a33df03d18916ea6038d703340e39244cae904130f7af3b5b1e0f73af95db1fdffffff01b882010000000000015100000000987520056e153766fd78b2ad9e7bbe642f5ce77e1d6a80fd33f72b5e283d8161
+message = 426974636f696e2d50324d522d4d4c44534136352d545800020000000000000001059a6030597e16f0cabc99a0571ec8c5536bf36dec6778125ec71a17b4532ae6b8249034b3ad8955ddc4b9e4a56a17e7073cf62603712f97a26998b857bc9d431e3607a5780bb0250f90e306d8737bb3ab16e109c103eaee4eb1ad99a942e90fc937355312cdd68f01dc5aaea50b242b34eb65472f26da3e465f92d30c722eb0cb30854d073c407d52db66eb4a33718dff9e55ff65aaaf6e765b0969ed2dc5ff298b407ab70a3b4d4a5da04be1a94ca96fd8f614e07aebcc71dd5f027ef04b8001ff2c1a2c352ba2adb62ad305b0e4a661de6aab125cf84479564ca6ae76c9c9e0699000b4a71b39e67c554f2bbcdaf2f600000000987520056e153766fd78b2ad9e7bbe642f5ce77e1d6a80fd33f72b5e283d8161
 ```
 
 ## Copyright
@@ -128,5 +155,3 @@ This document is licensed under the BSD 3-Clause License.
 - [BIP 341](https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki)
 - [FIPS 204](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf)
 - [Witness-v3 ML-DSA-65 proposal](https://github.com/echelonlabsresearch/bip-pq-witness-v3/blob/7bbfb294337201eb7273692110b1d137e07d3e40/bip-pq-witness-v3.mediawiki)
-
-<!-- TODO: address #2398 review -->

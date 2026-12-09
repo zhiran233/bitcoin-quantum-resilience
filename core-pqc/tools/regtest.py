@@ -244,26 +244,22 @@ def main():
         reasons = [submit(n, make_block(n, [swap], wallet.script, extra=j)) for j, n in enumerate(nodes)]
         check('reject_input_index_swap', all('Invalid ML-DSA-65 signature' in r for r in reasons), reasons=reasons)
         over, overmeta = wallet.sign(coins[:450])
-        rejected = [n.rpc('testmempoolaccept', [over.serialize().hex()])[0] for n in nodes]
-        check('mempool_message_budget', all(not r['allowed'] and 'bad-p2mr-pqc-message-budget' in json.dumps(r) for r in rejected), results=rejected)
+        accepted = [n.rpc('testmempoolaccept', [over.serialize().hex()])[0] for n in nodes]
+        check('large_transaction_linear_message', all(r['allowed'] for r in accepted) and overmeta['message_bytes'] < 16777216, bytes=overmeta['message_bytes'], results=accepted)
         overblock = make_block(nodes[0], [over], wallet.script)
-        reasons = [submit(n, make_block(n, [over], wallet.script, extra=j)) for j, n in enumerate(nodes)]
-        check('transaction_message_budget', overmeta['message_bytes'] > 16777216 and overblock.get_weight() < 4000000 and all(r == 'bad-p2mr-pqc-message-budget' for r in reasons), bytes=overmeta['message_bytes'], weight=overblock.get_weight(), reasons=reasons)
+        check('large_transaction_block_fits_weight_limit', overmeta['message_bytes'] < 16777216 and overblock.get_weight() < 4000000, bytes=overmeta['message_bytes'], weight=overblock.get_weight())
         a, am = wallet.sign(coins[:320])
         b, bm = wallet.sign(coins[320:640])
         both = make_block(nodes[0], [a, b], wallet.script)
-        reasons = [submit(n, make_block(n, [a, b], wallet.script, extra=j)) for j, n in enumerate(nodes)]
-        check('aggregate_message_budget', max(am['message_bytes'], bm['message_bytes']) <= 16777216 < am['message_bytes'] + bm['message_bytes'] and both.get_weight() < 4000000 and all(r == 'bad-p2mr-pqc-message-budget' for r in reasons), bytes=am['message_bytes'] + bm['message_bytes'], weight=both.get_weight(), reasons=reasons)
+        check('aggregate_linear_message_cost', am['message_bytes'] + bm['message_bytes'] < 16777216 and both.get_weight() < 4000000, bytes=am['message_bytes'] + bm['message_bytes'], weight=both.get_weight())
         check('cache_transaction_a', nodes[0].rpc('testmempoolaccept', [a.serialize().hex()])[0]['allowed'])
         check('cache_transaction_b', nodes[0].rpc('testmempoolaccept', [b.serialize().hex()])[0]['allowed'])
-        cacheblock = make_block(nodes[0], [a, b], wallet.script, extra=1)
-        check('cached_aggregate_budget', submit(nodes[0], cacheblock) == 'bad-p2mr-pqc-message-budget')
         nodes[0].rpc('sendrawtransaction', a.serialize().hex())
         nodes[0].rpc('sendrawtransaction', b.serialize().hex())
         wait_for(lambda: all(a.txid_hex in n.rpc('getrawmempool') and b.txid_hex in n.rpc('getrawmempool') for n in nodes))
         template = nodes[0].rpc('getblocktemplate', {'rules': ['segwit']})
         chosen = {x['txid'] for x in template['transactions']} & {a.txid_hex, b.txid_hex}
-        check('block_assembler_message_budget', len(chosen) == 1, selected=len(chosen))
+        check('block_assembler_includes_linear_transcripts', len(chosen) == 2, selected=len(chosen))
         for n in nodes:
             for peer in n.rpc('getpeerinfo'):
                 try:

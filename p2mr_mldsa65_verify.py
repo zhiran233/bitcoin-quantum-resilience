@@ -32,8 +32,6 @@ def _validate_witness(spent_output, witness):
 
 
 def _verify_message(pubkey, message, signature):
-    if len(message) > MAX_BLOCK_MESSAGE_BYTES:
-        return False
     return ML_DSA_65.verify(pubkey, message, signature, ctx=CONTEXT)
 
 
@@ -65,12 +63,13 @@ def validate_transaction(tx, spent, witnesses):
     if sum(x.value for x in spent) > MAX_MONEY:
         return False
     try:
-        # Validate every witness before cryptography. Messages share the
-        # transaction/spent-output prefix and have fixed-size index/leaf suffixes.
+        # Validate every witness before cryptography. Each message contains
+        # fixed-size SHA-384 commitments to the shared transaction fields.
         if not all(_validate_witness(output, w) for output, w in zip(spent, witnesses)):
             return False
         first_message = signature_message(tx, spent, 0, witnesses[0][1])
-        if len(tx.inputs) * len(first_message) > MAX_BLOCK_MESSAGE_BYTES:
+        message_size = len(first_message)
+        if len(tx.inputs) * message_size > MAX_BLOCK_MESSAGE_BYTES:
             return False
         for i, (signature, pubkey, _, _) in enumerate(witnesses):
             message = first_message if i == 0 else signature_message(tx, spent, i, pubkey)

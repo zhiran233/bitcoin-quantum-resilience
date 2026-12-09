@@ -1,4 +1,4 @@
-"""Length accounting reuses input zero's message only for input zero."""
+"""Linear message construction and validation behavior."""
 import json
 from pathlib import Path
 import unittest
@@ -34,17 +34,25 @@ class MessageAccountingTests(unittest.TestCase):
                     self.assertEqual([c.args[1] for c in verify.call_args_list], expected)
                     self.assertEqual(len(set(expected)), n)
 
-    def test_total_boundary_and_compact_size_transitions(self):
-        for n in (1, 2, 8, 32, 252, 253):
-            for size in (252, 253, 65535, 65536) if n <= 2 else (1,):
-                with self.subTest(n=n, size=size):
-                    tx, spent, ws = fixture(n, size)
-                    total = sum(len(signature_message(tx, spent, i, w[1])) for i, w in enumerate(ws))
-                    with patch.object(v, 'MAX_BLOCK_MESSAGE_BYTES', total), patch.object(v.ML_DSA_65, 'verify', return_value=True):
-                        self.assertTrue(v.validate_transaction(tx, spent, ws))
-                    with patch.object(v, 'MAX_BLOCK_MESSAGE_BYTES', total - 1), patch.object(v.ML_DSA_65, 'verify') as verify:
-                        self.assertFalse(v.validate_transaction(tx, spent, ws))
-                        verify.assert_not_called()
+    def test_message_size_is_fixed_apart_from_compact_size_count_encoding(self):
+        sizes = []
+        for n in (1, 8, 32, 252, 253):
+            tx, spent, ws = fixture(n)
+            sizes.append(len(signature_message(tx, spent, n - 1, ws[-1][1])))
+        self.assertEqual(len(set(sizes[:4])), 1)
+        self.assertEqual(sizes[4] - sizes[3], 2)
+
+        tx, spent, ws = fixture(2, 65536)
+        self.assertEqual(len(signature_message(tx, spent, 0, ws[0][1])), sizes[0])
+
+    def test_message_ceiling_is_checked_before_signature_verification(self):
+        tx, spent, ws = fixture(2)
+        total = len(signature_message(tx, spent, 0, ws[0][1])) * len(tx.inputs)
+        with patch.object(v, 'MAX_BLOCK_MESSAGE_BYTES', total), patch.object(v.ML_DSA_65, 'verify', return_value=True):
+            self.assertTrue(v.validate_transaction(tx, spent, ws))
+        with patch.object(v, 'MAX_BLOCK_MESSAGE_BYTES', total - 1), patch.object(v.ML_DSA_65, 'verify') as verify:
+            self.assertFalse(v.validate_transaction(tx, spent, ws))
+            verify.assert_not_called()
 
     def test_malformed_later_witness_rejected_before_crypto(self):
         tx, spent, ws = fixture()
@@ -80,7 +88,7 @@ class MessageAccountingTests(unittest.TestCase):
                 self.assertFalse(v.validate_transaction(bad, spent, ws))
                 verify.assert_not_called()
 
-    def test_authorization_shape_and_individual_limit(self):
+    def test_authorization_shape(self):
         tx, spent, ws = fixture()
         w = ws[0]
         bads = [(b'short', *w[1:]), (w[0], w[1], b'bad', w[3]),
@@ -89,10 +97,6 @@ class MessageAccountingTests(unittest.TestCase):
             with patch.object(v.ML_DSA_65, 'verify') as verify:
                 self.assertFalse(v.validate_authorization(tx, spent, 0, bad))
                 verify.assert_not_called()
-        length = len(signature_message(tx, spent, 0, w[1]))
-        with patch.object(v, 'MAX_BLOCK_MESSAGE_BYTES', length - 1), patch.object(v.ML_DSA_65, 'verify') as verify:
-            self.assertFalse(v.validate_authorization(tx, spent, 0, w))
-            verify.assert_not_called()
 
     def test_real_signed_transaction_and_input_binding(self):
         keys = [v.ML_DSA_65.key_derive(bytes([i]) * 32) for i in (1, 2)]

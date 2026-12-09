@@ -154,8 +154,10 @@ pub fn prepare(tx: &Tx, utxos: &mut Utxos, height: u32) -> Result<(Vec<Output>, 
     let base = tx.transcript(&spent)?;
     let message_bytes = (base.len() + 36)
         .checked_mul(tx.inputs.len())
-        .filter(|v| *v <= MESSAGE_LIMIT)
-        .ok_or("message budget")?;
+        .ok_or("message size overflow")?;
+    if message_bytes > MESSAGE_LIMIT {
+        return Err("message budget".into());
+    }
     let id = tx.id();
     for (index, _) in tx.outputs.iter().enumerate() {
         if utxos.contains_key(&OutPoint {

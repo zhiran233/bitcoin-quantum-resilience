@@ -1,5 +1,7 @@
 # Bitforge measurements
 
+These checked-in cost datasets predate SHA-384 transcript linearization and are historical. Rerun the benchmark before using them to estimate current validation costs.
+
 Apple A18 Pro; rustc 1.100.1 (20ddd0171 2026-11-25); release profile.
 
 Each case contains one transaction with the stated number of inputs. Times cover complete simulator block acceptance. Every configuration records eleven repetitions after warm-up.
@@ -32,6 +34,6 @@ Core version: `/Satoshi:32.1.0/`. Rust-generated transaction txid and weight mat
 
 ## Interpretation
 
-The 448-input case approaches the proposal's signed-message budget while staying below the simulator's block-weight limit. These are measured workloads, not an exhaustive adversarial worst-case bound. Cache behavior, processor load and signature inputs affect timings. Raw samples are in costs.json; the initial transaction-only dispatch measurements are retained in costs-initial-dispatch.json. Neither dataset includes TCP latency or Core validation inside the timed section.
+The current message size is fixed per input (apart from CompactSize count encoding), so the former 448-input budget observation no longer applies. These measurements are not an exhaustive adversarial worst-case bound. Cache behavior, processor load and signature inputs affect timings. Raw samples are in costs.json; the initial transaction-only dispatch measurements are retained in costs-initial-dispatch.json. Neither dataset includes TCP latency or Core validation inside the timed section.
 
 ![Validation cost](figures/validation.png)

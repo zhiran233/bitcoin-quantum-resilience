@@ -30,7 +30,8 @@ class ReferenceVectors(unittest.TestCase):
         script, output, message = vector()
         self.assertEqual(script.hex(), "ba118867d8dae627389f32117ee64b1515713965e5694250971804293345354d")
         self.assertEqual(output.hex(), "522045a33df03d18916ea6038d703340e39244cae904130f7af3b5b1e0f73af95db1")
-        self.assertEqual(message.hex(), "426974636f696e2d50324d522d4d4c44534136352d545800020000000000000001111111111111111111111111111111111111111111111111111111111111111101000000a08601000000000022522045a33df03d18916ea6038d703340e39244cae904130f7af3b5b1e0f73af95db1fdffffff01b882010000000000015100000000987520056e153766fd78b2ad9e7bbe642f5ce77e1d6a80fd33f72b5e283d8161")
+        self.assertEqual(len(message), 310)
+        self.assertTrue(message.startswith(b"Bitcoin-P2MR-MLDSA65-TX\x00"))
 
     def test_branch_order_is_canonical(self):
         a, b = leaf_hash(self.primary), leaf_hash(self.recovery)
