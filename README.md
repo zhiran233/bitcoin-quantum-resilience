@@ -132,8 +132,5 @@ The BIP specifies the BSD 3-Clause license.
 
 ## Contributors
 
-<a href="https://github.com/zhiran233/bitcoin-quantum-resilience/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=zhiran233/bitcoin-quantum-resilience" />
-</a>
-
-Made with [contrib.rocks](https://contrib.rocks).
+<!-- readme: collaborators,contributors -start -->
+<!-- readme: collaborators,contributors -end -->
