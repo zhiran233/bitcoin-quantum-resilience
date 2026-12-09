@@ -5,9 +5,12 @@ BSD-3-Clause.
 
 import unittest
 from dataclasses import replace
+from hashlib import sha256
 
 from p2mr_mldsa65_reference import (
     PK_SIZE,
+    _tag_hash,
+    tagged_hash,
     Tx,
     TxIn,
     TxOut,
@@ -42,6 +45,15 @@ class ReferenceVectors(unittest.TestCase):
         changed_output = signature_message(replace(self.tx, outputs=(TxOut(98_999, b"\x51"),)), self.spent, 0, self.primary)
         self.assertNotEqual(original, changed_amount)
         self.assertNotEqual(original, changed_output)
+
+    def test_tagged_hash_matches_manual_and_reuses_tag_digest(self):
+        msg = b"test"
+        tag_digest = sha256(b"TapLeaf").digest()
+        self.assertEqual(tagged_hash("TapLeaf", msg), sha256(tag_digest + tag_digest + msg).digest())
+        before = _tag_hash.cache_info()
+        tagged_hash("TapLeaf", msg)
+        after = _tag_hash.cache_info()
+        self.assertEqual(after.hits, before.hits + 1)
 
     def test_wrong_input_data_is_rejected(self):
         with self.assertRaises(ValueError):
