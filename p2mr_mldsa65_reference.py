@@ -5,6 +5,7 @@ FIPS 204 implementation supplies ML-DSA.Sign and ML-DSA.Verify.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256, sha384
 
 
@@ -36,8 +37,20 @@ def u64(n: int) -> bytes:
     return n.to_bytes(8, "little")
 
 
+@lru_cache(maxsize=None)
+def _tag_hash(tag: str) -> bytes:
+    """SHA256(tag) for a BIP340-style tagged hash.
+
+    Only "TapLeaf" / "TapBranch" occur in this module, but the tag is
+    hashed again on every leaf / branch hash (up to 128 Merkle levels
+    per input). Caching it saves one SHA256 per tagged_hash() call
+    with no change to the output bytes.
+    """
+    return sha256(tag.encode("ascii")).digest()
+
+
 def tagged_hash(tag: str, msg: bytes) -> bytes:
-    t = sha256(tag.encode("ascii")).digest()
+    t = _tag_hash(tag)
     return sha256(t + t + msg).digest()
 
 
