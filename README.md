@@ -130,12 +130,10 @@ Zhi ran — [imbue2025@outlook.com](mailto:imbue2025@outlook.com)
 
 The BIP specifies the BSD 3-Clause license.
 
-## Star History
+## Contributors
 
-<a href="https://www.star-history.com/?repos=zhiran233%2Fbitcoin-quantum-resilience&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=zhiran233/bitcoin-quantum-resilience&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=zhiran233/bitcoin-quantum-resilience&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=zhiran233/bitcoin-quantum-resilience&type=date&legend=top-left" />
- </picture>
+<a href="https://github.com/zhiran233/bitcoin-quantum-resilience/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=zhiran233/bitcoin-quantum-resilience" />
 </a>
+
+Made with [contrib.rocks](https://contrib.rocks).
