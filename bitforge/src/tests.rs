@@ -212,6 +212,7 @@ fn transaction_amount_and_header_fields_are_bound() {
 #[test]
 fn authorization_strategy_is_applied() {
     struct Reject;
+
     impl Authorization for Reject {
         fn verify(&self, _: &Tx, _: &[Output], _: usize, _: &[u8]) -> Result<()> {
             Err("strategy rejected".into())

@@ -20,6 +20,7 @@ pub enum Request {
     Block(Arc<Block>),
     Stop,
 }
+
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Response {
     Stats(Stats),
@@ -28,12 +29,14 @@ pub enum Response {
     Ok,
     Error(String),
 }
+
 fn codec() -> impl Options {
     bincode::DefaultOptions::new()
         .with_fixint_encoding()
         .with_limit(32_000_000)
         .reject_trailing_bytes()
 }
+
 fn read<T: serde::de::DeserializeOwned>(s: &mut TcpStream) -> Result<T> {
     let mut size = [0; 4];
     s.read_exact(&mut size).map_err(|e| e.to_string())?;
@@ -45,12 +48,14 @@ fn read<T: serde::de::DeserializeOwned>(s: &mut TcpStream) -> Result<T> {
     s.read_exact(&mut buf).map_err(|e| e.to_string())?;
     codec().deserialize(&buf).map_err(|e| e.to_string())
 }
+
 fn write<T: Serialize>(s: &mut TcpStream, value: &T) -> Result<()> {
     let buf = codec().serialize(value).map_err(|e| e.to_string())?;
     s.write_all(&(buf.len() as u32).to_le_bytes())
         .and_then(|_| s.write_all(&buf))
         .map_err(|e| e.to_string())
 }
+
 pub fn call(addr: SocketAddr, request: Request) -> Result<Response> {
     let mut s =
         TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| e.to_string())?;
@@ -60,6 +65,7 @@ pub fn call(addr: SocketAddr, request: Request) -> Result<Response> {
     write(&mut s, &request)?;
     read(&mut s)
 }
+
 pub fn start(chain: Chain) -> Result<(SocketAddr, thread::JoinHandle<()>)> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;

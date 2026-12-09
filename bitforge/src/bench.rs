@@ -111,9 +111,14 @@ pub fn demo() -> Result<Value> {
         {
             return Err("node convergence".into());
         }
-        Ok(
-            json!({"nodes":stats,"transport":"loopback TCP, length-delimited bincode","signature":"FIPS 204 ML-DSA-65","double_spend_rejected":true,"recovery_after_reorg":true,"converged":true}),
-        )
+        Ok(json!({
+            "nodes": stats,
+            "transport": "loopback TCP, length-delimited bincode",
+            "signature": "FIPS 204 ML-DSA-65",
+            "double_spend_rejected": true,
+            "recovery_after_reorg": true,
+            "converged": true
+        }))
     })();
     for (addr, handle) in nodes {
         let _ = call(addr, Request::Stop);
@@ -146,10 +151,41 @@ pub fn benchmark(repeats: usize) -> Result<Value> {
             samples.sort_unstable();
             let c = cost.unwrap();
             let median = samples[samples.len() / 2];
-            rows.push(json!({"inputs":n,"threads":threads,"repeats":repeats,"block_weight":c.weight,"message_bytes":c.message_bytes,"sign_ns":sign_ns,"verify_median_ns":median,"verify_p95_ns":samples[(95*samples.len()).div_ceil(100)-1],"samples_ns":samples,"inputs_per_second":n as f64*1e9/median as f64,"base_message_bytes":base.len()}));
+            rows.push(json!({
+                "inputs": n,
+                "threads": threads,
+                "repeats": repeats,
+                "block_weight": c.weight,
+                "message_bytes": c.message_bytes,
+                "sign_ns": sign_ns,
+                "verify_median_ns": median,
+                "verify_p95_ns": samples[(95 * samples.len()).div_ceil(100) - 1],
+                "samples_ns": samples,
+                "inputs_per_second": n as f64 * 1e9 / median as f64,
+                "base_message_bytes": base.len()
+            }));
         }
     }
-    Ok(
-        json!({"implementation":"Bitforge, fips204 0.4.6","profile":"release","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"available_parallelism":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"rows":rows,"includes":["UTXO lookup and persistent updates","serialization","weight and budget accounting","SHA256 commitments","ML-DSA key decoding and verification","rayon dispatch"],"excludes":["thread-pool construction","key generation and signing","TCP transport","Bitcoin Core validation"]}),
-    )
+    Ok(json!({
+        "implementation": "Bitforge, fips204 0.4.6",
+        "profile": "release",
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "available_parallelism": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        "rows": rows,
+        "includes": [
+            "UTXO lookup and persistent updates",
+            "serialization",
+            "weight and budget accounting",
+            "SHA256 commitments",
+            "ML-DSA key decoding and verification",
+            "rayon dispatch"
+        ],
+        "excludes": [
+            "thread-pool construction",
+            "key generation and signing",
+            "TCP transport",
+            "Bitcoin Core validation"
+        ]
+    }))
 }

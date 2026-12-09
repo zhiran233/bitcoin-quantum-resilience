@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha384};
 
 pub type Hash = [u8; 32];
+
 pub type Result<T> = std::result::Result<T, String>;
+
 pub const MONEY: u64 = 2_100_000_000_000_000;
 pub const MESSAGE_LIMIT: usize = 16_777_216;
 pub const WEIGHT_LIMIT: usize = 4_000_000;
@@ -15,9 +17,11 @@ pub const CONTEXT: &[u8] = b"Bitcoin-P2MR-MLDSA65";
 pub fn hash(data: &[u8]) -> Hash {
     Sha256::digest(data).into()
 }
+
 pub fn hash2(data: &[u8]) -> Hash {
     hash(&hash(data))
 }
+
 fn transcript_hash(tag: &[u8], data: &[u8]) -> [u8; 48] {
     let mut h = Sha384::new();
     h.update(b"Bitcoin-P2MR-MLDSA65/");
@@ -26,6 +30,7 @@ fn transcript_hash(tag: &[u8], data: &[u8]) -> [u8; 48] {
     h.update(data);
     h.finalize().into()
 }
+
 pub fn tagged(tag: &[u8], data: &[u8]) -> Hash {
     let t = hash(tag);
     let mut h = Sha256::new();
@@ -34,6 +39,7 @@ pub fn tagged(tag: &[u8], data: &[u8]) -> Hash {
     h.update(data);
     h.finalize().into()
 }
+
 pub fn compact(n: usize, out: &mut Vec<u8>) {
     match n {
         0..=252 => out.push(n as u8),
@@ -51,10 +57,12 @@ pub fn compact(n: usize, out: &mut Vec<u8>) {
         }
     }
 }
+
 pub fn bytes(data: &[u8], out: &mut Vec<u8>) {
     compact(data.len(), out);
     out.extend_from_slice(data);
 }
+
 pub fn leaf(pk: &[u8]) -> Hash {
     let mut data = [0u8; 34];
     data[0] = 0xc4;
@@ -62,6 +70,7 @@ pub fn leaf(pk: &[u8]) -> Hash {
     data[2..].copy_from_slice(&hash(pk));
     tagged(b"TapLeaf", &data)
 }
+
 pub fn branch(a: Hash, b: Hash) -> Hash {
     let mut data = [0u8; 64];
     let (a, b) = if a < b { (a, b) } else { (b, a) };
@@ -75,22 +84,26 @@ pub struct OutPoint {
     pub txid: Hash,
     pub index: u32,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Input {
     pub prev: OutPoint,
     pub sequence: u32,
 }
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Output {
     pub value: u64,
     pub script: Vec<u8>,
 }
+
 impl Output {
     pub fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.value.to_le_bytes());
         bytes(&self.script, out);
     }
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tx {
     pub version: i32,
@@ -99,6 +112,7 @@ pub struct Tx {
     pub outputs: Vec<Output>,
     pub witnesses: Vec<Vec<Vec<u8>>>,
 }
+
 impl Tx {
     pub fn encode(&self, witness: bool) -> Vec<u8> {
         let mut out = Vec::with_capacity(128 + if witness { self.inputs.len() * 5350 } else { 0 });
@@ -128,12 +142,15 @@ impl Tx {
         out.extend_from_slice(&self.lock_time.to_le_bytes());
         out
     }
+
     pub fn id(&self) -> Hash {
         hash2(&self.encode(false))
     }
+
     pub fn weight(&self) -> usize {
         self.encode(false).len() * 3 + self.encode(true).len()
     }
+
     pub fn transcript(&self, spent: &[Output]) -> Result<Vec<u8>> {
         if spent.len() != self.inputs.len() || spent.is_empty() {
             return Err("spent output count".into());
@@ -180,6 +197,7 @@ pub struct Wallet {
     pub recovery: Vec<u8>,
     recovery_sk: ml_dsa_65::PrivateKey,
 }
+
 impl Wallet {
     pub fn new() -> Result<Self> {
         let (pk, sk) = ml_dsa_65::try_keygen().map_err(str::to_owned)?;
@@ -191,14 +209,17 @@ impl Wallet {
             recovery_sk: rs,
         })
     }
+
     pub fn output(&self, value: u64) -> Output {
         let mut script = vec![0x52, 32];
         script.extend_from_slice(&branch(leaf(&self.pk), leaf(&self.recovery)));
         Output { value, script }
     }
+
     pub fn sign(&self, tx: &mut Tx, spent: &[Output], recovery: bool) -> Result<()> {
         self.sign_context(tx, spent, recovery, CONTEXT)
     }
+
     pub fn sign_context(
         &self,
         tx: &mut Tx,
@@ -234,6 +255,7 @@ pub fn message(base: &[u8], j: usize, pk: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&leaf(pk));
     out
 }
+
 pub fn check_leaf(tx: &Tx, spent: &[Output], j: usize, base: &[u8]) -> Result<()> {
     let w = tx.witnesses.get(j).ok_or("missing witness")?;
     if w.len() != 4 || w[0].len() != 3309 || w[1].len() != 1952 || w[2].len() != 32 {
