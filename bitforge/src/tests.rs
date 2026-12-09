@@ -167,7 +167,7 @@ fn malformed_paths_and_context() {
 
 #[test]
 fn tcp_three_node_scenario() {
-    assert_eq!(crate::bench::demo().unwrap()["converged"], true);
+    assert!(crate::bench::demo().unwrap().converged);
 }
 
 #[test]
