@@ -14,7 +14,7 @@ The repository contains the [BIP specification](bip-p2mr-mldsa65.md), Python aut
 
 ## Native Bitcoin Core regtest
 
-[The Core consensus prototype](core-pqc/README.md) makes patched `bitcoind` validate P2MR/PQC signatures directly. It includes three-node P2P tests, native C++ interoperability checks, block message budgets and [measured Core costs](core-pqc/results/REPORT.md).
+[The Core consensus prototype](core-pqc/README.md) makes patched `bitcoind` validate P2MR/PQC signatures directly. It includes three-node P2P tests, native C++ interoperability checks, linear SHA-384 transaction commitments and [measured Core costs](core-pqc/results/REPORT.md).
 
 ```bash
 python3.13 core-pqc/tools/build.py
@@ -45,7 +45,7 @@ A P2MR output commits to a tree of spending paths. This proposal assigns leaf ve
 | Signature | FIPS 204 ML-DSA-65, 3,309 bytes |
 | Public key | 1,952 bytes |
 | Leaf contents | `SHA256(public_key)` |
-| Signature message | Canonical transaction transcript, signed with pure ML-DSA |
+| Signature message | Fixed-size canonical transaction commitments, signed with pure ML-DSA |
 | Context | `Bitcoin-P2MR-MLDSA65` |
 | Transaction commitments | All inputs, spent amounts and scripts, sequences, outputs, input index, and leaf hash |
 | Spending mode | ALL only, no annex |

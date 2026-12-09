@@ -1,5 +1,7 @@
 # Native Bitcoin Core P2MR/PQC measurements
 
+These checked-in measurements predate SHA-384 transcript linearization and are historical. Rebuild the current patch and rerun the integration benchmark before using them to estimate current validation costs.
+
 Core v32.1 `f0de87f040621468b956f01f526a43a010310501` plus patch SHA-256 `020b7a8b854443132545ee090a22b68e955e2d21628c17a3f1e485aba5cdfaaf`.
 
 32 integration checks passed on three independent bitcoind processes connected over loopback P2P. ML-DSA-65 verification ran inside each process through the statically linked fips204 0.4.6 verifier.
@@ -25,7 +27,7 @@ Hardware: Apple A18 Pro; macOS-26.4-arm64-arm-64bit-Mach-O. 7 measured samples p
 
 The measured interval includes RPC transport, decoding, consensus checks, script work, UTXO connection and local block handling. It is a local end-to-end block connection cost, not an isolated ML-DSA instruction timing. Timing rows exclude signing, proof-of-work construction and the invalidateblock reset.
 
-The 450-input transaction and the pair of 320-input transactions were below 4,000,000 WU but exceeded 16,777,216 signed message bytes. All three nodes rejected them with `bad-p2mr-pqc-message-budget`. The aggregate test was repeated after populating the script execution cache.
+The 450-input transaction and the pair of 320-input transactions previously exceeded the message-byte budget due to quadratic raw transcript growth. The current SHA-384 commitments reduce message hashing to linear growth; those old rejection results do not describe the current protocol.
 
 Checks:
 

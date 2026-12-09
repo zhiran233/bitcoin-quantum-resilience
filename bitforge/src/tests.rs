@@ -167,7 +167,7 @@ fn malformed_paths_and_context() {
 
 #[test]
 fn tcp_three_node_scenario() {
-    assert_eq!(crate::bench::demo().unwrap()["converged"], true);
+    assert!(crate::bench::demo().unwrap().converged);
 }
 
 #[test]
@@ -181,18 +181,15 @@ fn proof_of_work_is_checked() {
 }
 
 #[test]
-fn message_budget_precedes_signature_verification() {
+fn large_input_transaction_has_linear_message_size() {
     let w = Wallet::new().unwrap();
-    let (u, mut tx, spent) = fixture(&w, 256);
-    let mut small = tx.clone();
-    small.inputs.truncate(1);
-    w.sign(&mut small, &spent[..1], false).unwrap();
-    tx.witnesses = vec![small.witnesses[0].clone(); 256];
-    tx.outputs = vec![w.output(1); 2000];
-    let mut c = Chain::new(u, 1).unwrap();
-    let error = c.submit(Arc::new(tx)).unwrap_err();
-    assert_eq!(error, "message budget");
-    assert_eq!(c.stats().utxos, 256);
+    let (u, mut tx, spent) = fixture(&w, 450);
+    w.sign(&mut tx, &spent, false).unwrap();
+    let (_, _, cost) = prepare(&tx, &mut u.clone(), 1).unwrap();
+    let base = tx.transcript(&spent).unwrap();
+    assert!(cost.weight < WEIGHT_LIMIT);
+    assert_eq!(cost.message_bytes, (base.len() + 36) * tx.inputs.len());
+    assert!(cost.message_bytes < 16_777_216);
 }
 
 #[test]
@@ -215,6 +212,7 @@ fn transaction_amount_and_header_fields_are_bound() {
 #[test]
 fn authorization_strategy_is_applied() {
     struct Reject;
+
     impl Authorization for Reject {
         fn verify(&self, _: &Tx, _: &[Output], _: usize, _: &[u8]) -> Result<()> {
             Err("strategy rejected".into())
@@ -228,19 +226,20 @@ fn authorization_strategy_is_applied() {
 }
 
 #[test]
-fn cumulative_block_budget_is_atomic() {
+fn cumulative_block_weight_limit_is_atomic() {
     let w = Wallet::new().unwrap();
-    let (mut u, mut a, spent) = fixture(&w, 128);
-    let mut small = a.clone();
-    small.inputs.truncate(1);
-    w.sign(&mut small, &spent[..1], false).unwrap();
-    a.witnesses = vec![small.witnesses[0].clone(); 128];
-    a.outputs = vec![w.output(1); 2000];
-    let mut b = a.clone();
-    for (j, i) in b.inputs.iter_mut().enumerate() {
-        i.prev.txid = hash(&(j as u64 + 10000).to_le_bytes());
-        u.insert(i.prev, spent[j].clone());
-    }
+    let (u, template, spent) = fixture(&w, 256);
+    let mut sample = template.clone();
+    sample.inputs.truncate(1);
+    w.sign(&mut sample, &spent[..1], false).unwrap();
+    let mut a = template.clone();
+    a.inputs = template.inputs[..128].to_vec();
+    a.outputs = vec![w.output(1); 8000];
+    a.witnesses = vec![sample.witnesses[0].clone(); 128];
+    let mut b = template;
+    b.inputs = b.inputs[128..].to_vec();
+    b.outputs = vec![w.output(1); 8000];
+    b.witnesses = vec![sample.witnesses[0].clone(); 128];
     assert!(prepare(&a, &mut u.clone(), 1).is_ok());
     assert!(prepare(&b, &mut u.clone(), 1).is_ok());
     let mut c = Chain::new(u.clone(), 2).unwrap();

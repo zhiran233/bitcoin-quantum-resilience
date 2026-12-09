@@ -1,7 +1,48 @@
 use crate::{ledger::*, protocol::*};
 use bech32::{u5, ToBase32, Variant};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{process::Command, sync::Arc, time::Instant};
+
+#[derive(Serialize)]
+pub struct CheckReport {
+    pub core: String,
+    pub chain: &'static str,
+    pub funding_height: u32,
+    pub matured_at: u32,
+    pub decoded_txid_matches: bool,
+    pub decoded_weight_matches: bool,
+    pub weight: usize,
+    pub valid_pqc_sidecar_accepted: bool,
+    pub invalid_pqc_sidecar_rejected: bool,
+    pub sidecar_verify_ns: u128,
+    pub unmodified_core_mined_invalid_pqc_signature: bool,
+    pub core_signature_enforcement: bool,
+    pub integration: &'static str,
+}
+
+#[derive(Serialize)]
+struct Hello {
+    script: String,
+    pk: String,
+    recovery: String,
+}
+
+#[derive(Serialize)]
+struct Signed {
+    raw: String,
+    message_bytes: usize,
+    weight: usize,
+}
+
+#[derive(Deserialize)]
+struct SignRequest {
+    tx: Tx,
+    spent: Vec<Output>,
+    #[serde(default)]
+    recovery: bool,
+    context: Option<String>,
+}
 
 fn rpc(datadir: &str, method: &str, args: &[String]) -> Result<Value> {
     let cli = std::env::var("BITCOIN_CLI").unwrap_or_else(|_| "bitcoin-cli".into());
@@ -18,7 +59,8 @@ fn rpc(datadir: &str, method: &str, args: &[String]) -> Result<Value> {
     let text = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(&text).or_else(|_| Ok(Value::String(text.trim().into())))
 }
-pub fn check(datadir: &str) -> Result<Value> {
+
+pub fn check(datadir: &str) -> Result<CheckReport> {
     let info = rpc(datadir, "getblockchaininfo", &[])?;
     if info["chain"] != "regtest" || info["blocks"] != 0 {
         return Err("core-check requires fresh regtest at height zero".into());
@@ -84,9 +126,26 @@ pub fn check(datadir: &str) -> Result<Value> {
             json!([hex::encode(invalid.encode(true))]).to_string(),
         ],
     )?;
-    Ok(
-        json!({"core":rpc(datadir,"getnetworkinfo",&[])?["subversion"],"chain":"regtest","funding_height":1,"matured_at":102,"decoded_txid_matches":true,"decoded_weight_matches":true,"weight":tx.weight(),"valid_pqc_sidecar_accepted":true,"invalid_pqc_sidecar_rejected":true,"sidecar_verify_ns":sidecar_ns,"unmodified_core_mined_invalid_pqc_signature":generated.get("hash").is_some(),"core_signature_enforcement":false,"integration":"Bitcoin Core transaction/UTXO interoperability plus Rust authorization sidecar; not a patched Core consensus implementation"}),
-    )
+    let version = rpc(datadir, "getnetworkinfo", &[])?;
+    let version = version["subversion"]
+        .as_str()
+        .ok_or("core subversion")?
+        .to_string();
+    Ok(CheckReport {
+        core: version,
+        chain: "regtest",
+        funding_height: 1,
+        matured_at: 102,
+        decoded_txid_matches: true,
+        decoded_weight_matches: true,
+        weight: tx.weight(),
+        valid_pqc_sidecar_accepted: true,
+        invalid_pqc_sidecar_rejected: true,
+        sidecar_verify_ns: sidecar_ns,
+        unmodified_core_mined_invalid_pqc_signature: generated.get("hash").is_some(),
+        core_signature_enforcement: false,
+        integration: "Bitcoin Core transaction/UTXO interoperability plus Rust authorization sidecar; not a patched Core consensus implementation",
+    })
 }
 
 pub fn wallet_pipe() -> crate::protocol::Result<()> {
@@ -95,22 +154,41 @@ pub fn wallet_pipe() -> crate::protocol::Result<()> {
     let wallet = Wallet::new()?;
     let script = wallet.output(0).script;
     let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{}", serde_json::json!({"script":hex::encode(&script),"pk":hex::encode(&wallet.pk),"recovery":hex::encode(&wallet.recovery)})).map_err(|e|e.to_string())?;
+    let hello = Hello {
+        script: hex::encode(&script),
+        pk: hex::encode(&wallet.pk),
+        recovery: hex::encode(&wallet.recovery),
+    };
+    writeln!(
+        stdout,
+        "{}",
+        serde_json::to_string(&hello).map_err(|e| e.to_string())?
+    )
+    .map_err(|e| e.to_string())?;
     stdout.flush().map_err(|e| e.to_string())?;
     for line in std::io::stdin().lock().lines() {
-        let value: serde_json::Value =
+        let request: SignRequest =
             serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let mut tx: Tx = serde_json::from_value(value["tx"].clone()).map_err(|e| e.to_string())?;
-        let spent: Vec<Output> =
-            serde_json::from_value(value["spent"].clone()).map_err(|e| e.to_string())?;
-        let recovery = value["recovery"].as_bool().unwrap_or(false);
-        let context = value["context"]
-            .as_str()
+        let mut tx = request.tx;
+        let spent = request.spent;
+        let context = request
+            .context
+            .as_deref()
             .map(str::as_bytes)
             .unwrap_or(CONTEXT);
-        wallet.sign_context(&mut tx, &spent, recovery, context)?;
+        wallet.sign_context(&mut tx, &spent, request.recovery, context)?;
         let bytes = (tx.transcript(&spent)?.len() + 36) * tx.inputs.len();
-        writeln!(stdout,"{}",serde_json::json!({"raw":hex::encode(tx.encode(true)),"message_bytes":bytes,"weight":tx.weight()})).map_err(|e|e.to_string())?;
+        let signed = Signed {
+            raw: hex::encode(tx.encode(true)),
+            message_bytes: bytes,
+            weight: tx.weight(),
+        };
+        writeln!(
+            stdout,
+            "{}",
+            serde_json::to_string(&signed).map_err(|e| e.to_string())?
+        )
+        .map_err(|e| e.to_string())?;
         stdout.flush().map_err(|e| e.to_string())?;
     }
     Ok(())

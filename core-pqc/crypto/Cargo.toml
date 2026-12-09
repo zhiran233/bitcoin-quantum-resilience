@@ -10,6 +10,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
+sha2 = "=0.10.9"
 
 [profile.release]
 lto = "thin"

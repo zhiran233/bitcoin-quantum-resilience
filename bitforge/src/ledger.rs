@@ -16,6 +16,7 @@ pub struct Block {
     pub nonce: u32,
     pub txs: Vec<Arc<Tx>>,
 }
+
 impl Block {
     pub fn root(&self) -> Hash {
         let mut hashes: Vec<Hash> = self.txs.iter().map(|t| hash2(&t.encode(true))).collect();
@@ -40,6 +41,7 @@ impl Block {
         }
         hashes[0]
     }
+
     pub fn header(&self, root: Hash) -> [u8; 80] {
         let mut h = [0u8; 80];
         h[..4].copy_from_slice(&1u32.to_le_bytes());
@@ -50,9 +52,11 @@ impl Block {
         h[76..].copy_from_slice(&self.nonce.to_le_bytes());
         h
     }
+
     pub fn id(&self) -> Hash {
         hash2(&self.header(self.root()))
     }
+
     pub fn mine(parent: Hash, height: u32, txs: Vec<Arc<Tx>>) -> Self {
         let mut b = Self {
             parent,
@@ -67,6 +71,7 @@ impl Block {
         b
     }
 }
+
 pub fn valid_pow(h: Hash) -> bool {
     let mut target = [0u8; 32];
     target[29] = 0xff;
@@ -80,6 +85,7 @@ struct State {
     utxos: Utxos,
     block: Option<Arc<Block>>,
 }
+
 pub struct Chain {
     states: Map<Hash, State>,
     pub tip: Hash,
@@ -89,6 +95,7 @@ pub struct Chain {
     pub pool_threads: rayon::ThreadPool,
     authorization: Arc<dyn Authorization>,
 }
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Stats {
     pub tip: Hash,
@@ -97,6 +104,7 @@ pub struct Stats {
     pub mempool: usize,
     pub reorgs: u64,
 }
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Cost {
     pub inputs: usize,
@@ -154,8 +162,10 @@ pub fn prepare(tx: &Tx, utxos: &mut Utxos, height: u32) -> Result<(Vec<Output>, 
     let base = tx.transcript(&spent)?;
     let message_bytes = (base.len() + 36)
         .checked_mul(tx.inputs.len())
-        .filter(|v| *v <= MESSAGE_LIMIT)
-        .ok_or("message budget")?;
+        .ok_or("message size overflow")?;
+    if message_bytes > MESSAGE_LIMIT {
+        return Err("message budget".into());
+    }
     let id = tx.id();
     for (index, _) in tx.outputs.iter().enumerate() {
         if utxos.contains_key(&OutPoint {
@@ -193,6 +203,7 @@ impl Chain {
     pub fn new(utxos: Utxos, threads: usize) -> Result<Self> {
         Self::with_authorization(utxos, threads, Arc::new(P2mrMlDsa65))
     }
+
     pub fn with_authorization(
         utxos: Utxos,
         threads: usize,
@@ -220,6 +231,7 @@ impl Chain {
             authorization,
         })
     }
+
     pub fn stats(&self) -> Stats {
         let s = &self.states[&self.tip];
         Stats {
@@ -230,6 +242,7 @@ impl Chain {
             reorgs: self.reorgs,
         }
     }
+
     pub fn submit(&mut self, tx: Arc<Tx>) -> Result<Cost> {
         if tx.inputs.iter().any(|i| self.reserved.contains(&i.prev)) {
             return Err("mempool conflict".into());
@@ -245,6 +258,7 @@ impl Chain {
         self.pool.push(tx);
         Ok(cost)
     }
+
     pub fn mine(&mut self) -> Result<Arc<Block>> {
         let b = Arc::new(Block::mine(
             self.tip,
@@ -254,6 +268,7 @@ impl Chain {
         self.accept(b.clone())?;
         Ok(b)
     }
+
     pub fn accept(&mut self, b: Arc<Block>) -> Result<Cost> {
         let parent = self.states.get(&b.parent).ok_or("unknown parent")?;
         if b.height != parent.height + 1 {
@@ -315,9 +330,11 @@ impl Chain {
         }
         Ok(cost)
     }
+
     pub fn block(&self, id: &Hash) -> Option<Arc<Block>> {
         self.states.get(id)?.block.clone()
     }
+
     pub fn snapshot(&self) -> Utxos {
         self.states[&self.tip].utxos.clone()
     }

@@ -40,9 +40,9 @@ Peers exchange length-delimited bincode requests and responses over TCP. The pub
 
 - Persistent UTXO maps share unchanged structure between branch states.
 - Block validation builds a provisional state and publishes it only after every signature verifies.
-- A transaction transcript is serialized once per transaction and reused for its input signatures.
+- Five domain-separated SHA-384 commitments make each input's signed transcript fixed-size; the field data is hashed once per transaction.
 - Input verification runs on a dedicated Rayon pool, including inputs within the same transaction.
-- Structural, weight and aggregate message-byte checks run before signature verification.
+- Structural and weight checks run before signature verification.
 - PoW search caches the block Merkle root outside the nonce loop.
 - Blocks and transactions share `Arc` storage across validation jobs.
 - `Chain::with_authorization` accepts a `Send + Sync` authorization strategy. Transaction preparation currently enforces the P2MR output format and the proposal's resource rules.
@@ -76,7 +76,7 @@ Absolute locktime uses simulated block height or simulated header time. Relative
 - [Measured report](results/REPORT.md)
 - [Python interoperability vector](tests/vectors/authorization.json)
 
-The tests cover Python/Rust signature-message interoperability, primary and recovery signing, malformed witnesses, amount and header binding, atomic failure, individual and aggregate message budgets, mempool conflicts, PoW, forks and three-node TCP convergence. The interoperability vector contains public fixture data.
+The tests cover Python/Rust signature-message interoperability, primary and recovery signing, malformed witnesses, amount and header binding, atomic failure, linear message sizing, mempool conflicts, PoW, forks and three-node TCP convergence. The interoperability vector contains public fixture data.
 
 ## Modules
 

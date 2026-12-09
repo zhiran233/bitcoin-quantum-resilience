@@ -3,10 +3,12 @@ use fips204::{
     traits::{SerDes, Signer, Verifier},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 
 pub type Hash = [u8; 32];
+
 pub type Result<T> = std::result::Result<T, String>;
+
 pub const MONEY: u64 = 2_100_000_000_000_000;
 pub const MESSAGE_LIMIT: usize = 16_777_216;
 pub const WEIGHT_LIMIT: usize = 4_000_000;
@@ -15,9 +17,20 @@ pub const CONTEXT: &[u8] = b"Bitcoin-P2MR-MLDSA65";
 pub fn hash(data: &[u8]) -> Hash {
     Sha256::digest(data).into()
 }
+
 pub fn hash2(data: &[u8]) -> Hash {
     hash(&hash(data))
 }
+
+fn transcript_hash(tag: &[u8], data: &[u8]) -> [u8; 48] {
+    let mut h = Sha384::new();
+    h.update(b"Bitcoin-P2MR-MLDSA65/");
+    h.update(tag);
+    h.update([0]);
+    h.update(data);
+    h.finalize().into()
+}
+
 pub fn tagged(tag: &[u8], data: &[u8]) -> Hash {
     let t = hash(tag);
     let mut h = Sha256::new();
@@ -26,6 +39,7 @@ pub fn tagged(tag: &[u8], data: &[u8]) -> Hash {
     h.update(data);
     h.finalize().into()
 }
+
 pub fn compact(n: usize, out: &mut Vec<u8>) {
     match n {
         0..=252 => out.push(n as u8),
@@ -43,10 +57,12 @@ pub fn compact(n: usize, out: &mut Vec<u8>) {
         }
     }
 }
+
 pub fn bytes(data: &[u8], out: &mut Vec<u8>) {
     compact(data.len(), out);
     out.extend_from_slice(data);
 }
+
 pub fn leaf(pk: &[u8]) -> Hash {
     let mut data = [0u8; 34];
     data[0] = 0xc4;
@@ -54,6 +70,7 @@ pub fn leaf(pk: &[u8]) -> Hash {
     data[2..].copy_from_slice(&hash(pk));
     tagged(b"TapLeaf", &data)
 }
+
 pub fn branch(a: Hash, b: Hash) -> Hash {
     let mut data = [0u8; 64];
     let (a, b) = if a < b { (a, b) } else { (b, a) };
@@ -67,22 +84,26 @@ pub struct OutPoint {
     pub txid: Hash,
     pub index: u32,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Input {
     pub prev: OutPoint,
     pub sequence: u32,
 }
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Output {
     pub value: u64,
     pub script: Vec<u8>,
 }
+
 impl Output {
     pub fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.value.to_le_bytes());
         bytes(&self.script, out);
     }
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tx {
     pub version: i32,
@@ -91,6 +112,7 @@ pub struct Tx {
     pub outputs: Vec<Output>,
     pub witnesses: Vec<Vec<Vec<u8>>>,
 }
+
 impl Tx {
     pub fn encode(&self, witness: bool) -> Vec<u8> {
         let mut out = Vec::with_capacity(128 + if witness { self.inputs.len() * 5350 } else { 0 });
@@ -120,31 +142,51 @@ impl Tx {
         out.extend_from_slice(&self.lock_time.to_le_bytes());
         out
     }
+
     pub fn id(&self) -> Hash {
         hash2(&self.encode(false))
     }
+
     pub fn weight(&self) -> usize {
         self.encode(false).len() * 3 + self.encode(true).len()
     }
+
     pub fn transcript(&self, spent: &[Output]) -> Result<Vec<u8>> {
         if spent.len() != self.inputs.len() || spent.is_empty() {
             return Err("spent output count".into());
         }
-        let mut out = Vec::with_capacity(80 + self.inputs.len() * 90 + self.outputs.len() * 44);
+        let mut prevouts = Vec::new();
+        let mut amounts = Vec::new();
+        let mut script_pubkeys = Vec::new();
+        let mut sequences = Vec::new();
+        compact(self.inputs.len(), &mut prevouts);
+        compact(self.inputs.len(), &mut amounts);
+        compact(self.inputs.len(), &mut script_pubkeys);
+        compact(self.inputs.len(), &mut sequences);
+        for (input, output) in self.inputs.iter().zip(spent) {
+            prevouts.extend_from_slice(&input.prev.txid);
+            prevouts.extend_from_slice(&input.prev.index.to_le_bytes());
+            amounts.extend_from_slice(&output.value.to_le_bytes());
+            bytes(&output.script, &mut script_pubkeys);
+            sequences.extend_from_slice(&input.sequence.to_le_bytes());
+        }
+        let mut outputs = Vec::new();
+        compact(self.outputs.len(), &mut outputs);
+        for output in &self.outputs {
+            output.encode(&mut outputs);
+        }
+
+        let mut out = Vec::with_capacity(320);
         out.extend_from_slice(b"Bitcoin-P2MR-MLDSA65-TX\0");
         out.extend_from_slice(&self.version.to_le_bytes());
         out.extend_from_slice(&self.lock_time.to_le_bytes());
         compact(self.inputs.len(), &mut out);
-        for (i, o) in self.inputs.iter().zip(spent) {
-            out.extend_from_slice(&i.prev.txid);
-            out.extend_from_slice(&i.prev.index.to_le_bytes());
-            o.encode(&mut out);
-            out.extend_from_slice(&i.sequence.to_le_bytes());
-        }
+        out.extend_from_slice(&transcript_hash(b"prevouts", &prevouts));
+        out.extend_from_slice(&transcript_hash(b"amounts", &amounts));
+        out.extend_from_slice(&transcript_hash(b"scriptPubKeys", &script_pubkeys));
+        out.extend_from_slice(&transcript_hash(b"sequences", &sequences));
         compact(self.outputs.len(), &mut out);
-        for o in &self.outputs {
-            o.encode(&mut out);
-        }
+        out.extend_from_slice(&transcript_hash(b"outputs", &outputs));
         Ok(out)
     }
 }
@@ -155,6 +197,7 @@ pub struct Wallet {
     pub recovery: Vec<u8>,
     recovery_sk: ml_dsa_65::PrivateKey,
 }
+
 impl Wallet {
     pub fn new() -> Result<Self> {
         let (pk, sk) = ml_dsa_65::try_keygen().map_err(str::to_owned)?;
@@ -166,14 +209,17 @@ impl Wallet {
             recovery_sk: rs,
         })
     }
+
     pub fn output(&self, value: u64) -> Output {
         let mut script = vec![0x52, 32];
         script.extend_from_slice(&branch(leaf(&self.pk), leaf(&self.recovery)));
         Output { value, script }
     }
+
     pub fn sign(&self, tx: &mut Tx, spent: &[Output], recovery: bool) -> Result<()> {
         self.sign_context(tx, spent, recovery, CONTEXT)
     }
+
     pub fn sign_context(
         &self,
         tx: &mut Tx,
@@ -209,6 +255,7 @@ pub fn message(base: &[u8], j: usize, pk: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&leaf(pk));
     out
 }
+
 pub fn check_leaf(tx: &Tx, spent: &[Output], j: usize, base: &[u8]) -> Result<()> {
     let w = tx.witnesses.get(j).ok_or("missing witness")?;
     if w.len() != 4 || w[0].len() != 3309 || w[1].len() != 1952 || w[2].len() != 32 {

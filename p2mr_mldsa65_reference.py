@@ -6,7 +6,7 @@ FIPS 204 implementation supplies ML-DSA.Sign and ML-DSA.Verify.
 
 from dataclasses import dataclass
 from functools import lru_cache
-from hashlib import sha256
+from hashlib import sha256, sha384
 
 
 LEAF_VERSION = 0xC4
@@ -52,6 +52,11 @@ def _tag_hash(tag: str) -> bytes:
 def tagged_hash(tag: str, msg: bytes) -> bytes:
     t = _tag_hash(tag)
     return sha256(t + t + msg).digest()
+
+
+def transcript_hash(tag: str, data: bytes) -> bytes:
+    domain = b"Bitcoin-P2MR-MLDSA65/" + tag.encode("ascii") + b"\x00"
+    return sha384(domain + data).digest()
 
 
 def leaf_script(pubkey: bytes) -> bytes:
@@ -107,14 +112,33 @@ def signature_message(tx: Tx, spent: tuple[TxOut, ...], input_index: int, pubkey
         raise ValueError("input index out of range")
     if not -(1 << 31) <= tx.version < (1 << 31):
         raise ValueError("transaction version out of int32 range")
-    parts = [PREFIX, u32(tx.version & 0xFFFFFFFF), u32(tx.lock_time), compact_size(len(tx.inputs))]
+    prevouts = [compact_size(len(tx.inputs))]
+    amounts = [compact_size(len(tx.inputs))]
+    script_pubkeys = [compact_size(len(tx.inputs))]
+    sequences = [compact_size(len(tx.inputs))]
     for txin, prevout in zip(tx.inputs, spent):
         if len(txin.prev_txid_wire) != 32:
             raise ValueError("prevout hash must be 32 wire-order bytes")
-        parts.extend((txin.prev_txid_wire, u32(txin.prev_index), prevout.serialize(), u32(txin.sequence)))
-    parts.append(compact_size(len(tx.outputs)))
-    parts.extend(out.serialize() for out in tx.outputs)
-    parts.extend((u32(input_index), leaf_hash(pubkey)))
+        prevouts.extend((txin.prev_txid_wire, u32(txin.prev_index)))
+        amounts.append(u64(prevout.value))
+        script_pubkeys.extend((compact_size(len(prevout.script_pubkey)), prevout.script_pubkey))
+        sequences.append(u32(txin.sequence))
+    outputs = [compact_size(len(tx.outputs))]
+    outputs.extend(out.serialize() for out in tx.outputs)
+    parts = [
+        PREFIX,
+        u32(tx.version & 0xFFFFFFFF),
+        u32(tx.lock_time),
+        compact_size(len(tx.inputs)),
+        transcript_hash("prevouts", b"".join(prevouts)),
+        transcript_hash("amounts", b"".join(amounts)),
+        transcript_hash("scriptPubKeys", b"".join(script_pubkeys)),
+        transcript_hash("sequences", b"".join(sequences)),
+        compact_size(len(tx.outputs)),
+        transcript_hash("outputs", b"".join(outputs)),
+        u32(input_index),
+        leaf_hash(pubkey),
+    ]
     return b"".join(parts)
 
 

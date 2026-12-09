@@ -1,6 +1,43 @@
 use crate::{ledger::*, net::*, protocol::*};
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::{hint::black_box, sync::Arc, time::Instant};
+
+#[derive(Serialize)]
+pub struct Demo {
+    pub nodes: Vec<Stats>,
+    pub transport: &'static str,
+    pub signature: &'static str,
+    pub double_spend_rejected: bool,
+    pub recovery_after_reorg: bool,
+    pub converged: bool,
+}
+
+#[derive(Serialize)]
+pub struct BenchmarkRow {
+    pub inputs: usize,
+    pub threads: usize,
+    pub repeats: usize,
+    pub block_weight: usize,
+    pub message_bytes: usize,
+    pub sign_ns: u128,
+    pub verify_median_ns: u64,
+    pub verify_p95_ns: u64,
+    pub samples_ns: Vec<u64>,
+    pub inputs_per_second: f64,
+    pub base_message_bytes: usize,
+}
+
+#[derive(Serialize)]
+pub struct Benchmark {
+    pub implementation: &'static str,
+    pub profile: &'static str,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub available_parallelism: usize,
+    pub rows: Vec<BenchmarkRow>,
+    pub includes: &'static [&'static str],
+    pub excludes: &'static [&'static str],
+}
 
 pub fn fixture(wallet: &Wallet, n: usize) -> (Utxos, Tx, Vec<Output>) {
     let mut utxos = Utxos::new();
@@ -32,7 +69,7 @@ pub fn fixture(wallet: &Wallet, n: usize) -> (Utxos, Tx, Vec<Output>) {
     )
 }
 
-pub fn demo() -> Result<Value> {
+pub fn demo() -> Result<Demo> {
     let wallet = Wallet::new()?;
     let (funding, mut tx, spent) = fixture(&wallet, 4);
     wallet.sign(&mut tx, &spent, false)?;
@@ -111,9 +148,14 @@ pub fn demo() -> Result<Value> {
         {
             return Err("node convergence".into());
         }
-        Ok(
-            json!({"nodes":stats,"transport":"loopback TCP, length-delimited bincode","signature":"FIPS 204 ML-DSA-65","double_spend_rejected":true,"recovery_after_reorg":true,"converged":true}),
-        )
+        Ok(Demo {
+            nodes: stats,
+            transport: "loopback TCP, length-delimited bincode",
+            signature: "FIPS 204 ML-DSA-65",
+            double_spend_rejected: true,
+            recovery_after_reorg: true,
+            converged: true,
+        })
     })();
     for (addr, handle) in nodes {
         let _ = call(addr, Request::Stop);
@@ -122,7 +164,7 @@ pub fn demo() -> Result<Value> {
     result
 }
 
-pub fn benchmark(repeats: usize) -> Result<Value> {
+pub fn benchmark(repeats: usize) -> Result<Benchmark> {
     let wallet = Wallet::new()?;
     let mut rows = Vec::new();
     for n in [1, 8, 64, 256, 448] {
@@ -146,10 +188,43 @@ pub fn benchmark(repeats: usize) -> Result<Value> {
             samples.sort_unstable();
             let c = cost.unwrap();
             let median = samples[samples.len() / 2];
-            rows.push(json!({"inputs":n,"threads":threads,"repeats":repeats,"block_weight":c.weight,"message_bytes":c.message_bytes,"sign_ns":sign_ns,"verify_median_ns":median,"verify_p95_ns":samples[(95*samples.len()).div_ceil(100)-1],"samples_ns":samples,"inputs_per_second":n as f64*1e9/median as f64,"base_message_bytes":base.len()}));
+            rows.push(BenchmarkRow {
+                inputs: n,
+                threads,
+                repeats,
+                block_weight: c.weight,
+                message_bytes: c.message_bytes,
+                sign_ns,
+                verify_median_ns: median,
+                verify_p95_ns: samples[(95 * samples.len()).div_ceil(100) - 1],
+                samples_ns: samples,
+                inputs_per_second: n as f64 * 1e9 / median as f64,
+                base_message_bytes: base.len(),
+            });
         }
     }
-    Ok(
-        json!({"implementation":"Bitforge, fips204 0.4.6","profile":"release","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"available_parallelism":std::thread::available_parallelism().map(|n|n.get()).unwrap_or(1),"rows":rows,"includes":["UTXO lookup and persistent updates","serialization","weight and budget accounting","SHA256 commitments","ML-DSA key decoding and verification","rayon dispatch"],"excludes":["thread-pool construction","key generation and signing","TCP transport","Bitcoin Core validation"]}),
-    )
+    Ok(Benchmark {
+        implementation: "Bitforge, fips204 0.4.6",
+        profile: if cfg!(debug_assertions) { "debug" } else { "release" },
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        available_parallelism: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+        rows,
+        includes: &[
+            "UTXO lookup and persistent updates",
+            "serialization",
+            "weight and budget accounting",
+            "SHA256 commitments",
+            "ML-DSA key decoding and verification",
+            "rayon dispatch",
+        ],
+        excludes: &[
+            "thread-pool construction",
+            "key generation and signing",
+            "TCP transport",
+            "Bitcoin Core validation",
+        ],
+    })
 }

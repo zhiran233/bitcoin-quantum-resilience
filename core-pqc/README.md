@@ -6,7 +6,7 @@ The C++ patch implements native witness-v2 Merkle commitment checks and dispatch
 
 The patch reuses TapLeaf, TapBranch and tapscript for the BIP 360 container. The PQC leaf requires exactly four witness elements, 1–128 Merkle siblings and control byte `0xc5`. It rejects annexes and dispatches `0xc4` before the generic depth-zero success rule. Primary and recovery leaves both use ML-DSA-65.
 
-Core enforces the 16,777,216-byte transaction and aggregate block message budget independently of the script execution cache, deferring block script check dispatch until cumulative block budgets pass. Verified `0xc4` inputs populate Core's `SignatureCache` (keyed over a precomputed prefix digest, input index and leaf hash) so mempool policy-to-consensus rechecks do not repeat ML-DSA verification or copy full transcripts. The block assembler also accounts for this budget when choosing mempool chunks. Message prefixes are bounded before allocation, computed once per transaction (including `force=true` precomputation) and reused across input checks.
+The signed message uses five domain-separated SHA-384 commitments for prevouts, amounts, scriptPubKeys, sequences and outputs, avoiding quadratic message growth with transaction input count. Core precomputes the fixed-size message prefix once per transaction (including `force=true` precomputation) and reuses it across input checks. The 16 MiB block-wide message ceiling remains as a defensive bound; with fixed-size messages and the 4 MWU block limit it cannot bind for a weight-valid block. Verified `0xc4` inputs populate Core's `SignatureCache`, keyed over the precomputed prefix digest, input index and leaf hash, so mempool policy-to-consensus rechecks do not repeat ML-DSA verification or copy full transcripts.
 
 ## Build
 
@@ -34,7 +34,7 @@ python3.13 core-pqc/tools/regtest.py \
 python3.13 core-pqc/tools/report.py
 ```
 
-The native C++ test verifies the Python-generated FIPS 204 primary and recovery vectors and checks the exact signed message bytes. The integration runner starts three independent patched nodes, mines actual P2MR coinbases and tests mempool and block acceptance, invalid signatures, malformed witnesses, transaction binding, matching-root depth-zero rejection, recovery spending, reorgs and message budgets. Nodes exchange transactions and blocks over loopback P2P. The runner uses nonstandard transaction relay on regtest to exercise the proposed witness version and large test transactions.
+The native C++ test verifies the Python-generated FIPS 204 primary and recovery vectors and checks the exact signed message bytes. The integration runner starts three independent patched nodes, mines actual P2MR coinbases and tests mempool and block acceptance, invalid signatures, malformed witnesses, transaction binding, matching-root depth-zero rejection, recovery spending, reorgs and multi-input message construction. Nodes exchange transactions and blocks over loopback P2P. The runner uses nonstandard transaction relay on regtest to exercise the proposed witness version and large test transactions.
 
 The benchmark submits fresh, valid PQC blocks to nodes configured with `-par=1` and `-par=4` (including the calling thread). Each row discards a warmup and records individual RPC wall times. Signing, block construction and the chain reset are outside the measured interval. It measures complete local Core block connection, including RPC transport, rather than just the cryptographic primitive.
 
