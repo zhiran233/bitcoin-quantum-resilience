@@ -205,7 +205,7 @@ pub fn benchmark(repeats: usize) -> Result<Benchmark> {
     }
     Ok(Benchmark {
         implementation: "Bitforge, fips204 0.4.6",
-        profile: "release",
+        profile: if cfg!(debug_assertions) { "debug" } else { "release" },
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         available_parallelism: std::thread::available_parallelism()

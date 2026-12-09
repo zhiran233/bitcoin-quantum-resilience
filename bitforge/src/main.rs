@@ -126,6 +126,7 @@ fn main() -> Result<()> {
             eprintln!("  serve <funding.json>          start a node server");
             eprintln!("  submit <address> <tx.json>    submit a transaction");
             eprintln!("  stats|mine|stop <address>     query, mine or stop a node");
+            std::process::exit(1);
         }
     }
     Ok(())
