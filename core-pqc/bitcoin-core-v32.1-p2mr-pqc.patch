@@ -136,12 +136,14 @@ index a23f7cb..992b054 100644
      // helper functions for addChunks()
      /** Test if a new chunk would "fit" in the block */
 diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
-index 98b16ec..e4873f8 100644
+index 98b16ec..cf3fe6c 100644
 --- a/src/script/interpreter.cpp
 +++ b/src/script/interpreter.cpp
-@@ -12,6 +12,12 @@
+@@ -11,7 +11,14 @@
+ #include <prevector.h>
  #include <pubkey.h>
  #include <script/script.h>
++#include <crypto/common.h>
  #include <serialize.h>
 +#include <streams.h>
 +#include <array>
@@ -152,7 +154,7 @@ index 98b16ec..e4873f8 100644
  #include <span.h>
  #include <tinyformat.h>
  #include <uint256.h>
-@@ -1420,13 +1426,65 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
+@@ -1420,13 +1427,66 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
          m_spent_outputs_ready = true;
      }
  
@@ -166,6 +168,7 @@ index 98b16ec..e4873f8 100644
 +            }
 +        }
 +        if (uses_p2mr_pqc) {
++            m_p2mr_pqc_ready = true;
 +            std::vector<unsigned char> prevouts, amounts, script_pubkeys, sequences, outputs;
 +            VectorWriter{prevouts, 0} << CompactSizeWriter(txTo.vin.size());
 +            VectorWriter{amounts, 0} << CompactSizeWriter(txTo.vin.size());
@@ -202,7 +205,7 @@ index 98b16ec..e4873f8 100644
 +                    w << std::span{domain} << txTo.version << txTo.nLockTime << CompactSizeWriter(txTo.vin.size());
 +                    w << h_prevouts << h_amounts << h_script_pubkeys << h_sequences;
 +                    w << CompactSizeWriter(txTo.vout.size()) << h_outputs;
-+                    CSHA256().Write(m_p2mr_pqc_prefix.data(), m_p2mr_pqc_prefix.size()).Finalize(m_p2mr_pqc_prefix_hash.begin());
++                    CSHA512().Write(m_p2mr_pqc_prefix.data(), m_p2mr_pqc_prefix.size()).Finalize(m_p2mr_pqc_prefix_hash.data());
 +                }
 +            }
 +        }
@@ -219,13 +222,14 @@ index 98b16ec..e4873f8 100644
                  // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
                  // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
                  // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
-@@ -1751,6 +1809,25 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+@@ -1751,6 +1811,34 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
      return true;
  }
  
 +template <class T>
-+bool GenericTransactionSignatureChecker<T>::VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256&, const uint256& leaf) const
++bool GenericTransactionSignatureChecker<T>::VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char, CSHA512::OUTPUT_SIZE>, const uint256& leaf) const
 +{
++    assert(txdata && txdata->m_p2mr_pqc_ready && !txdata->m_p2mr_pqc_prefix.empty());
 +    std::vector<unsigned char> message;
 +    message.reserve(txdata->m_p2mr_pqc_prefix.size() + 36);
 +    message.insert(message.end(), txdata->m_p2mr_pqc_prefix.begin(), txdata->m_p2mr_pqc_prefix.end());
@@ -236,20 +240,29 @@ index 98b16ec..e4873f8 100644
 +template <class T>
 +bool GenericTransactionSignatureChecker<T>::CheckPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& leaf) const
 +{
-+    if (!txdata || !txdata->m_spent_outputs_ready || txdata->m_p2mr_pqc_prefix.empty()) return HandleMissingData(m_mdb);
-+    if (txdata->m_p2mr_pqc_prefix.size() + 36 > 512) return false;
-+    const uint256 msg_hash = (HashWriter{} << txdata->m_p2mr_pqc_prefix_hash << uint32_t{nIn} << leaf).GetSHA256();
++    if (pubkey.size() != 1952 || sig.size() != 3309) return false;
++    if (!txdata || !txdata->m_spent_outputs_ready || !txdata->m_p2mr_pqc_ready) return HandleMissingData(m_mdb);
++    if (txdata->m_p2mr_pqc_prefix.empty() || txdata->m_p2mr_pqc_prefix.size() + 36 > 512) return false;
++    unsigned char in_le[4];
++    WriteLE32(in_le, nIn);
++    std::array<unsigned char, CSHA512::OUTPUT_SIZE> msg_hash{};
++    CSHA512()
++        .Write(txdata->m_p2mr_pqc_prefix_hash.data(), txdata->m_p2mr_pqc_prefix_hash.size())
++        .Write(in_le, 4)
++        .Write(leaf.begin(), 32)
++        .Finalize(msg_hash.data());
 +    return VerifyPQCSignature(sig, pubkey, msg_hash, leaf);
 +}
 +
  template <class T>
  bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
  {
-@@ -1997,6 +2074,46 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion,
+@@ -1997,6 +2085,47 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion,
              }
              return set_success(serror);
          }
-+    } else if (witversion == 2 && program.size() == 32 && !is_p2sh && (flags & SCRIPT_VERIFY_P2MR_PQC)) {
++    } else if (witversion == 2 && program.size() == 32 && !is_p2sh) {
++        if (!(flags & SCRIPT_VERIFY_P2MR_PQC)) return set_success(serror);
 +        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
 +        const bool annex = !stack.back().empty() && stack.back()[0] == ANNEX_TAG;
 +        if (annex) {
@@ -292,7 +305,7 @@ index 98b16ec..e4873f8 100644
      } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
          return true;
      } else {
-@@ -2197,6 +2314,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
+@@ -2197,6 +2326,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
          FLAG_NAME(WITNESS_PUBKEYTYPE),
          FLAG_NAME(CONST_SCRIPTCODE),
          FLAG_NAME(TAPROOT),
@@ -301,10 +314,19 @@ index 98b16ec..e4873f8 100644
          FLAG_NAME(DISCOURAGE_OP_SUCCESS),
          FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
 diff --git a/src/script/interpreter.h b/src/script/interpreter.h
-index 47d9bfb..abe69b0 100644
+index 47d9bfb..ecbf02e 100644
 --- a/src/script/interpreter.h
 +++ b/src/script/interpreter.h
-@@ -148,6 +148,8 @@ enum class script_verify_flag_name : uint8_t {
+@@ -12,6 +12,8 @@
+ #include <script/script.h>
+ #include <script/script_error.h>
+ #include <script/verify_flags.h>
++#include <array>
++#include <crypto/sha512.h>
+ #include <uint256.h>
+ 
+ #include <cstddef>
+@@ -148,6 +150,8 @@ enum class script_verify_flag_name : uint8_t {
  
      // Constants to point to the highest flag in use. Add new flags above this line.
      //
@@ -313,16 +335,17 @@ index 47d9bfb..abe69b0 100644
      SCRIPT_VERIFY_END_MARKER
  };
  using enum script_verify_flag_name;
-@@ -181,6 +183,8 @@ struct PrecomputedTransactionData
+@@ -181,6 +185,9 @@ struct PrecomputedTransactionData
      std::vector<CTxOut> m_spent_outputs;
      //! Whether m_spent_outputs is initialized.
      bool m_spent_outputs_ready = false;
++    bool m_p2mr_pqc_ready = false;
 +    std::vector<unsigned char> m_p2mr_pqc_prefix;
-+    uint256 m_p2mr_pqc_prefix_hash;
++    std::array<unsigned char, CSHA512::OUTPUT_SIZE> m_p2mr_pqc_prefix_hash{};
  
      PrecomputedTransactionData() = default;
  
-@@ -285,6 +289,11 @@ public:
+@@ -285,6 +292,11 @@ public:
          return false;
      }
  
@@ -334,11 +357,11 @@ index 47d9bfb..abe69b0 100644
      virtual bool CheckLockTime(const CScriptNum& nLockTime) const
      {
           return false;
-@@ -324,12 +333,14 @@ private:
+@@ -324,12 +336,14 @@ private:
  protected:
      virtual bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const;
      virtual bool VerifySchnorrSignature(std::span<const unsigned char> sig, const XOnlyPubKey& pubkey, const uint256& sighash) const;
-+    virtual bool VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash, const uint256& leaf) const;
++    virtual bool VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char, CSHA512::OUTPUT_SIZE> msg_hash, const uint256& leaf) const;
  
  public:
      GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(nullptr) {}
@@ -349,7 +372,7 @@ index 47d9bfb..abe69b0 100644
      bool CheckLockTime(const CScriptNum& nLockTime) const override;
      bool CheckSequence(const CScriptNum& nSequence) const override;
  };
-@@ -355,6 +366,11 @@ public:
+@@ -355,6 +369,11 @@ public:
          return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
      }
  
@@ -387,11 +410,26 @@ index 60ab3e5..b0d8a75 100644
      SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT,
      SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG,
 diff --git a/src/script/sigcache.cpp b/src/script/sigcache.cpp
-index c6fcc8f..351bd2a 100644
+index c6fcc8f..62fe45d 100644
 --- a/src/script/sigcache.cpp
 +++ b/src/script/sigcache.cpp
-@@ -26,10 +26,13 @@ SignatureCache::SignatureCache(const size_t max_size_bytes)
-     // 'S' for Schnorr (followed by 0 bytes).
+@@ -5,6 +5,8 @@
+ 
+ #include <script/sigcache.h>
+ 
++#include <cassert>
++
+ #include <crypto/sha256.h>
+ #include <pubkey.h>
+ #include <random.h>
+@@ -22,14 +24,17 @@ SignatureCache::SignatureCache(const size_t max_size_bytes)
+     uint256 nonce = GetRandHash();
+     // We want the nonce to be 64 bytes long to force the hasher to process
+     // this chunk, which makes later hash computations more efficient. We
+-    // just write our 32-byte entropy, and then pad with 'E' for ECDSA and
+-    // 'S' for Schnorr (followed by 0 bytes).
++    // just write our 32-byte entropy, and then pad with 'E' for ECDSA,
++    // 'S' for Schnorr, and 'P' for P2MR/PQC (followed by 0 bytes).
      static constexpr unsigned char PADDING_ECDSA[32] = {'E'};
      static constexpr unsigned char PADDING_SCHNORR[32] = {'S'};
 +    static constexpr unsigned char PADDING_PQC[32] = {'P'};
@@ -404,59 +442,72 @@ index c6fcc8f..351bd2a 100644
  
      const auto [num_elems, approx_size_bytes] = setValid.setup_bytes(max_size_bytes);
      LogInfo("Using %zu MiB out of %zu MiB requested for signature cache, able to store %zu elements",
-@@ -48,6 +51,12 @@ void SignatureCache::ComputeEntrySchnorr(uint256& entry, const uint256& hash, st
+@@ -48,6 +53,13 @@ void SignatureCache::ComputeEntrySchnorr(uint256& entry, const uint256& hash, st
      hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
  }
  
-+void SignatureCache::ComputeEntryPQC(uint256& entry, const uint256& hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
++void SignatureCache::ComputeEntryPQC(uint256& entry, std::span<const unsigned char, CSHA512::OUTPUT_SIZE> msg_hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
 +{
++    assert(pubkey.size() == 1952 && sig.size() == 3309);
 +    CSHA256 hasher = m_salted_hasher_pqc;
-+    hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
++    hasher.Write(msg_hash.data(), msg_hash.size()).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
 +}
 +
  bool SignatureCache::Get(const uint256& entry, const bool erase)
  {
      std::shared_lock<std::shared_mutex> lock(cs_sigcache);
-@@ -82,3 +91,13 @@ bool CachingTransactionSignatureChecker::VerifySchnorrSignature(std::span<const
+@@ -82,3 +94,13 @@ bool CachingTransactionSignatureChecker::VerifySchnorrSignature(std::span<const
      if (store) m_signature_cache.Set(entry);
      return true;
  }
 +
-+bool CachingTransactionSignatureChecker::VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash, const uint256& leaf) const
++bool CachingTransactionSignatureChecker::VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char, CSHA512::OUTPUT_SIZE> msg_hash, const uint256& leaf) const
 +{
 +    uint256 entry;
-+    m_signature_cache.ComputeEntryPQC(entry, sighash, sig, pubkey);
++    m_signature_cache.ComputeEntryPQC(entry, msg_hash, sig, pubkey);
 +    if (m_signature_cache.Get(entry, !store)) return true;
-+    if (!TransactionSignatureChecker::VerifyPQCSignature(sig, pubkey, sighash, leaf)) return false;
++    if (!TransactionSignatureChecker::VerifyPQCSignature(sig, pubkey, msg_hash, leaf)) return false;
 +    if (store) m_signature_cache.Set(entry);
 +    return true;
 +}
 diff --git a/src/script/sigcache.h b/src/script/sigcache.h
-index 26b04de..2213f98 100644
+index 26b04de..981dbb8 100644
 --- a/src/script/sigcache.h
 +++ b/src/script/sigcache.h
-@@ -42,6 +42,7 @@ private:
-     //! Entries are SHA256(nonce || 'E' or 'S' || 31 zero bytes || signature hash || public key || signature):
+@@ -8,6 +8,7 @@
+ 
+ #include <consensus/amount.h>
+ #include <crypto/sha256.h>
++#include <crypto/sha512.h>
+ #include <cuckoocache.h>
+ #include <script/interpreter.h>
+ #include <uint256.h>
+@@ -39,9 +40,10 @@ static_assert(DEFAULT_VALIDATION_CACHE_BYTES == DEFAULT_SIGNATURE_CACHE_BYTES +
+ class SignatureCache
+ {
+ private:
+-    //! Entries are SHA256(nonce || 'E' or 'S' || 31 zero bytes || signature hash || public key || signature):
++    //! Entries are SHA256(nonce || 'E', 'S', or 'P' || 31 zero bytes || signature hash || public key || signature):
      CSHA256 m_salted_hasher_ecdsa;
      CSHA256 m_salted_hasher_schnorr;
 +    CSHA256 m_salted_hasher_pqc;
      typedef CuckooCache::cache<uint256, SignatureCacheHasher> map_type;
      map_type setValid;
      std::shared_mutex cs_sigcache;
-@@ -56,6 +57,8 @@ public:
+@@ -56,6 +58,8 @@ public:
  
      void ComputeEntrySchnorr(uint256& entry, const uint256 &hash, std::span<const unsigned char> sig, const XOnlyPubKey& pubkey) const;
  
-+    void ComputeEntryPQC(uint256& entry, const uint256 &hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const;
++    void ComputeEntryPQC(uint256& entry, std::span<const unsigned char, CSHA512::OUTPUT_SIZE> msg_hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const;
 +
      bool Get(const uint256& entry, bool erase);
  
      void Set(const uint256& entry);
-@@ -72,6 +75,7 @@ public:
+@@ -72,6 +76,7 @@ public:
  
      bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const override;
      bool VerifySchnorrSignature(std::span<const unsigned char> sig, const XOnlyPubKey& pubkey, const uint256& sighash) const override;
-+    bool VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash, const uint256& leaf) const override;
++    bool VerifyPQCSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char, CSHA512::OUTPUT_SIZE> msg_hash, const uint256& leaf) const override;
  };
  
  #endif // BITCOIN_SCRIPT_SIGCACHE_H
@@ -483,10 +534,10 @@ index 5d75d70..9685ae9 100644
    data/siphash.json
 diff --git a/src/test/data/p2mr_pqc.json b/src/test/data/p2mr_pqc.json
 new file mode 100644
-index 0000000..4f818b2
+index 0000000..0e58531
 --- /dev/null
 +++ b/src/test/data/p2mr_pqc.json
-@@ -0,0 +0,39 @@
+@@ -0,0 +1,39 @@
 +{
 +  "tx": {
 +    "version": 2,
@@ -528,10 +579,10 @@ index 0000000..4f818b2
 +}
 diff --git a/src/test/data/p2mr_pqc_two_inputs.json b/src/test/data/p2mr_pqc_two_inputs.json
 new file mode 100644
-index 0000000..83f538b
+index 0000000..cd78f75
 --- /dev/null
 +++ b/src/test/data/p2mr_pqc_two_inputs.json
-@@ -0,0 +0,52 @@
+@@ -0,0 +1,52 @@
 +{
 +  "tx": {
 +    "version": 2,
@@ -586,20 +637,23 @@ index 0000000..83f538b
 +}
 diff --git a/src/test/p2mr_pqc_tests.cpp b/src/test/p2mr_pqc_tests.cpp
 new file mode 100644
-index 0000000..a70652c
+index 0000000..48cc09b
 --- /dev/null
 +++ b/src/test/p2mr_pqc_tests.cpp
-@@ -0,0 +0,124 @@
+@@ -0,0 +1,154 @@
 +#include <primitives/transaction.h>
 +#include <script/interpreter.h>
 +#include <script/sigcache.h>
 +#include <streams.h>
 +#include <test/data/p2mr_pqc.json.h>
 +#include <test/data/p2mr_pqc_two_inputs.json.h>
-+#include <univalue.h>
 +#include <test/util/setup_common.h>
++#include <univalue.h>
 +#include <util/strencodings.h>
++
 +#include <boost/test/unit_test.hpp>
++
++#include <algorithm>
 +
 +BOOST_FIXTURE_TEST_SUITE(p2mr_pqc_tests, BasicTestingSetup)
 +
@@ -615,9 +669,10 @@ index 0000000..a70652c
 +    tx.vout.emplace_back(99000, script);
 +    const auto flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2MR_PQC;
 +
-+    // Precomputing with force=true before witnesses are attached must populate the PQC prefix.
++    // Precomputing with force=true before witnesses are attached must mark PQC ready and populate the prefix.
 +    PrecomputedTransactionData forced_data;
 +    forced_data.Init(tx, std::vector<CTxOut>{CTxOut{100000, script}}, /*force=*/true);
++    BOOST_CHECK(forced_data.m_p2mr_pqc_ready);
 +    BOOST_CHECK(!forced_data.m_p2mr_pqc_prefix.empty());
 +
 +    SignatureCache sig_cache{DEFAULT_SIGNATURE_CACHE_BYTES};
@@ -637,9 +692,9 @@ index 0000000..a70652c
 +            BOOST_CHECK(m == ParseHex(v["message"].get_str()));
 +        }
 +
-+        // Populate SignatureCache (storeIn=true), verify a mutated signature still fails while the valid entry
-+        // sits in cache, then zero out m_p2mr_pqc_prefix (keeping m_p2mr_pqc_prefix_hash intact) to prove
-+        // storeIn=false short-circuits FFI verification on cache hit and evicts the entry on read.
++        // Populate SignatureCache (storeIn=true), verify a mutated signature fails while the valid entry sits in cache,
++        // then zero out m_p2mr_pqc_prefix (keeping m_p2mr_pqc_ready and the 512-bit prefix digest intact) to prove
++        // storeIn=false short-circuits FFI verification on cache hit while an unpopulated cache misses.
 +        const CTransaction const_tx{tx};
 +        PrecomputedTransactionData const_data;
 +        const_data.Init(const_tx, std::vector<CTxOut>{CTxOut{100000, script}});
@@ -661,6 +716,32 @@ index 0000000..a70652c
 +        CachingTransactionSignatureChecker caching_miss{&const_tx, 0, 100000, /*storeIn=*/false, empty_cache, const_data};
 +        BOOST_CHECK(!VerifyScript({}, script, &const_tx.vin[0].scriptWitness, flags, caching_miss, &error));
 +        BOOST_CHECK_EQUAL(error, SCRIPT_ERR_PQC_SIG);
++
++        // Oversized field/prefix transactions (e.g. >4 MB SHA-384 field failure leaving m_p2mr_pqc_ready=true and an
++        // empty prefix) must cleanly return SCRIPT_ERR_PQC_SIG rather than triggering MissingDataBehavior::ASSERT_FAIL.
++        CMutableTransaction huge_tx{const_tx};
++        const std::vector<unsigned char> huge_spk(4'000'001, uint8_t{OP_NOP});
++        huge_tx.vout.emplace_back(0, CScript{huge_spk.begin(), huge_spk.end()});
++        const CTransaction const_huge_tx{huge_tx};
++        PrecomputedTransactionData huge_data;
++        huge_data.Init(const_huge_tx, std::vector<CTxOut>{CTxOut{100000, script}});
++        BOOST_CHECK(huge_data.m_p2mr_pqc_ready);
++        BOOST_CHECK(huge_data.m_p2mr_pqc_prefix.empty());
++        CachingTransactionSignatureChecker caching_oversized{&const_huge_tx, 0, 100000, /*storeIn=*/false, sig_cache, huge_data};
++        BOOST_CHECK(!VerifyScript({}, script, &const_huge_tx.vin[0].scriptWitness, flags, caching_oversized, &error));
++        BOOST_CHECK_EQUAL(error, SCRIPT_ERR_PQC_SIG);
++
++        // Flag monotonicity: removing P2MR_PQC from a valid spend keeps it valid (true -> true), adding P2MR_PQC
++        // to a bad-signature spend rejects it (true -> false), and adding P2MR_PQC to a pre-activation-invalid
++        // spend keeps it invalid (false -> false).
++        const auto policy_pre_flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM;
++        TransactionSignatureChecker valid_checker{&const_tx, 0, 100000, forced_data, MissingDataBehavior::ASSERT_FAIL};
++        BOOST_CHECK(VerifyScript({}, script, &const_tx.vin[0].scriptWitness, policy_pre_flags | SCRIPT_VERIFY_P2MR_PQC, valid_checker, &error));
++        BOOST_CHECK(VerifyScript({}, script, &const_tx.vin[0].scriptWitness, policy_pre_flags, valid_checker, &error));
++        BOOST_CHECK(VerifyScript({}, script, &tx.vin[0].scriptWitness, policy_pre_flags, checker, &error));
++        BOOST_CHECK(!VerifyScript({}, script, &tx.vin[0].scriptWitness, policy_pre_flags | SCRIPT_VERIFY_P2MR_PQC, checker, &error));
++        BOOST_CHECK(!VerifyScript(CScript{} << OP_0, script, &const_tx.vin[0].scriptWitness, policy_pre_flags, valid_checker, &error));
++        BOOST_CHECK(!VerifyScript(CScript{} << OP_0, script, &const_tx.vin[0].scriptWitness, policy_pre_flags | SCRIPT_VERIFY_P2MR_PQC, valid_checker, &error));
 +        BOOST_CHECK(VerifyScript({}, script, &tx.vin[0].scriptWitness, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS, checker, &error));
 +    }
 +}
@@ -727,7 +808,7 @@ index e6e0744..47739b5 100644
      {SCRIPT_ERR_OP_RETURN, "OP_RETURN"},
      {SCRIPT_ERR_SCRIPT_SIZE, "SCRIPT_SIZE"},
 diff --git a/src/validation.cpp b/src/validation.cpp
-index c85a3af..2351804 100644
+index c85a3af..decff89 100644
 --- a/src/validation.cpp
 +++ b/src/validation.cpp
 @@ -1133,7 +1133,8 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
@@ -788,12 +869,14 @@ index c85a3af..2351804 100644
      std::optional<CCheckQueueControl<CScriptCheck>> control;
      if (auto& queue = m_chainman.GetCheckQueue(); queue.HasThreads() && fScriptChecks) control.emplace(queue);
  
-@@ -2559,6 +2579,14 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+@@ -2559,6 +2579,16 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
              }
          }
  
++        uint64_t tx_pqc_bytes{0};
 +        if (!tx.IsCoinBase() && (flags & SCRIPT_VERIFY_P2MR_PQC)) {
-+            p2mr_pqc_message_bytes += P2MRPQCMessageCost(tx, view);
++            tx_pqc_bytes = P2MRPQCMessageCost(tx, view);
++            p2mr_pqc_message_bytes += tx_pqc_bytes;
 +            if (p2mr_pqc_message_bytes > 16'777'216) {
 +                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-p2mr-pqc-message-budget");
 +                break;
@@ -803,12 +886,12 @@ index c85a3af..2351804 100644
          // GetTransactionSigOpCost counts 3 types of sigops:
          // * legacy (always)
          // * p2sh (when P2SH enabled in flags and excludes coinbase)
-@@ -2576,7 +2604,11 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+@@ -2576,7 +2606,11 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
              TxValidationState tx_state;
              // If CheckInputScripts is called with a pointer to a checks vector, the resulting checks are appended to it. In that case
              // they need to be added to control which runs them asynchronously. Otherwise, CheckInputScripts runs the checks before returning.
 -            if (control) {
-+            if (flags & SCRIPT_VERIFY_P2MR_PQC) {
++            if (tx_pqc_bytes > 0) {
 +                std::vector<CScriptCheck> vChecks;
 +                tx_ok = CheckInputScripts(tx, tx_state, view, flags, fCacheResults, fCacheResults, txsdata[i], m_chainman.m_validation_cache, &vChecks);
 +                if (tx_ok) deferred_pqc_checks.insert(deferred_pqc_checks.end(), std::make_move_iterator(vChecks.begin()), std::make_move_iterator(vChecks.end()));
@@ -816,7 +899,7 @@ index c85a3af..2351804 100644
                  std::vector<CScriptCheck> vChecks;
                  tx_ok = CheckInputScripts(tx, tx_state, view, flags, fCacheResults, fCacheResults, txsdata[i], m_chainman.m_validation_cache, &vChecks);
                  if (tx_ok) control->Add(std::move(vChecks));
-@@ -2610,6 +2642,18 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+@@ -2610,6 +2644,18 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
          state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
                        strprintf("coinbase pays too much (actual=%d vs limit=%d)", block.vtx[0]->GetValueOut(), blockReward));
      }

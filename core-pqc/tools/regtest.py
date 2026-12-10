@@ -5,9 +5,11 @@ import base64
 import copy
 import http.client
 import json
+import os
 from pathlib import Path
 import platform
 import secrets
+import shlex
 import shutil
 import socket
 import statistics
@@ -17,6 +19,50 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def detect_cpu():
+    if platform.system() == 'Darwin':
+        try:
+            brand = subprocess.check_output(
+                ['sysctl', '-n', 'machdep.cpu.brand_string'],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            if brand:
+                return brand
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return platform.processor() or platform.machine() or 'unknown'
+    cpuinfo = Path('/proc/cpuinfo')
+    try:
+        for line in cpuinfo.read_text(errors='ignore').splitlines():
+            if ':' in line:
+                key, val = line.split(':', 1)
+                if key.strip() in ('model name', 'Hardware', 'Processor', 'cpu model', 'Model') and val.strip():
+                    return val.strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine() or 'unknown'
+
+
+def detect_cxx():
+    raw = os.environ.get('CXX', '').strip()
+    cxx_tokens = []
+    if raw:
+        try:
+            cxx_tokens = [t for t in shlex.split(raw) if t]
+        except ValueError:
+            cxx_tokens = raw.split()
+    if not cxx_tokens or cxx_tokens[0].startswith('-'):
+        cxx_tokens = [shutil.which('c++') or shutil.which('g++') or shutil.which('clang++') or 'c++']
+    try:
+        lines = subprocess.check_output([*cxx_tokens, '--version'], text=True, stderr=subprocess.STDOUT).splitlines()
+        if lines and lines[0].strip():
+            return lines[0].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ' '.join(cxx_tokens)
 
 
 def port():
@@ -287,7 +333,7 @@ def main():
                 rows.append({'inputs': count, 'script_threads': threads, 'tx_weight': meta['weight'], 'message_bytes': meta['message_bytes'], 'samples_ms': samples, 'median_ms': statistics.median(samples), 'min_ms': min(samples), 'max_ms': max(samples)})
             print('bench', count, {t: statistics.median(v) for t, v in timings.items()}, flush=True)
         info = nodes[0].rpc('getnetworkinfo')
-        result = {'schema': 1, 'core_commit': subprocess.check_output(['git', '-C', str(args.core_source), 'rev-parse', 'HEAD'], text=True).strip(), 'patch_sha256': sha256((ROOT / 'core-pqc/bitcoin-core-v32.1-p2mr-pqc.patch').read_bytes()).hexdigest(), 'core_version': info['subversion'], 'bitcoind_sha256': sha256(args.bitcoind.read_bytes()).hexdigest(), 'verifier_source_sha256': sha256((ROOT / 'core-pqc/crypto/src/lib.rs').read_bytes()).hexdigest(), 'native_consensus': True, 'ffi': 'in-process statically linked fips204 0.4.6', 'network': 'three bitcoind processes, loopback P2P, independent datadirs', 'measurement': 'submitblock RPC wall time, full uncached block connection, fresh tx per sample, one warmup excluded; signing and block construction excluded', 'hardware': {'machine': platform.machine(), 'cpu': subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip(), 'os': platform.platform()}, 'toolchain': {'python': platform.python_version(), 'rustc': subprocess.check_output([shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc'), '--version'], text=True).strip(), 'cxx': subprocess.check_output(['c++', '--version'], text=True).splitlines()[0]}, 'repeats': args.repeats, 'checks': checks, 'benchmarks': rows}
+        result = {'schema': 1, 'core_commit': subprocess.check_output(['git', '-C', str(args.core_source), 'rev-parse', 'HEAD'], text=True).strip(), 'patch_sha256': sha256((ROOT / 'core-pqc/bitcoin-core-v32.1-p2mr-pqc.patch').read_bytes()).hexdigest(), 'core_version': info['subversion'], 'bitcoind_sha256': sha256(args.bitcoind.read_bytes()).hexdigest(), 'verifier_source_sha256': sha256((ROOT / 'core-pqc/crypto/src/lib.rs').read_bytes()).hexdigest(), 'native_consensus': True, 'ffi': 'in-process statically linked fips204 0.4.6', 'network': 'three bitcoind processes, loopback P2P, independent datadirs', 'measurement': 'submitblock RPC wall time, full uncached block connection, fresh tx per sample, one warmup excluded; signing and block construction excluded', 'hardware': {'machine': platform.machine(), 'cpu': detect_cpu(), 'os': platform.platform()}, 'toolchain': {'python': platform.python_version(), 'rustc': subprocess.check_output([shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc'), '--version'], text=True).strip(), 'cxx': detect_cxx()}, 'repeats': args.repeats, 'checks': checks, 'benchmarks': rows}
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2) + '\n')
         print('saved', args.output, flush=True)

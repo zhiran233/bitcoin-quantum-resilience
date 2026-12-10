@@ -14,7 +14,32 @@ cost_path = directory/"costs.json"
 data = json.loads(cost_path.read_text())
 rustc = shutil.which("rustc") or str(Path.home()/".cargo/bin/rustc")
 data["rustc"] = subprocess.check_output([rustc,"--version"],text=True).strip()
-data["cpu"] = subprocess.check_output(["sysctl","-n","machdep.cpu.brand_string"],text=True).strip() if platform.system()=="Darwin" else platform.processor()
+def _detect_cpu():
+    if platform.system() == "Darwin":
+        try:
+            brand = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            if brand:
+                return brand
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return platform.processor() or platform.machine() or "unknown"
+    cpuinfo = Path("/proc/cpuinfo")
+    try:
+        for line in cpuinfo.read_text(errors="ignore").splitlines():
+            if ":" in line:
+                key, val = line.split(":", 1)
+                if key.strip() in ("model name", "Hardware", "Processor", "cpu model", "Model") and val.strip():
+                    return val.strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine() or "unknown"
+
+
+data["cpu"] = _detect_cpu()
 data["measurement"] = "single-host warm validation, no statistical speedup guarantee"
 cost_path.write_text(json.dumps(data,indent=2)+"\n")
 with (directory/"costs.csv").open("w",newline="") as f:
