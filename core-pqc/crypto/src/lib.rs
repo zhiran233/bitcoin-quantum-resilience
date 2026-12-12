@@ -1,8 +1,19 @@
-use fips204::{
-    ml_dsa_65,
-    traits::{SerDes, Verifier},
-};
+use libcrux_ml_dsa::ml_dsa_65::{self, MLDSA65Signature, MLDSA65VerificationKey};
 use sha2::{Digest, Sha384};
+
+const CONTEXT: &[u8] = b"Bitcoin-P2MR-MLDSA65";
+
+/// FIPS 204 ML-DSA-65 verification with the P2MR context string. libcrux selects
+/// its AVX2, NEON or portable backend at run time; all three give the same result.
+fn verify(pk: [u8; 1952], msg: &[u8], sig: [u8; 3309]) -> bool {
+    ml_dsa_65::verify(
+        &MLDSA65VerificationKey::new(pk),
+        msg,
+        CONTEXT,
+        &MLDSA65Signature::new(sig),
+    )
+    .is_ok()
+}
 
 /// # Safety
 /// The caller supplies readable input and writable output buffers for this call.
@@ -48,8 +59,8 @@ pub unsafe extern "C" fn p2mr_mldsa65_verify(
         .try_into()
         .unwrap();
     let msg = unsafe { std::slice::from_raw_parts(msg, msg_len) };
-    match ml_dsa_65::PublicKey::try_from_bytes(pk) {
-        Ok(pk) => i32::from(pk.verify(msg, &sig, b"Bitcoin-P2MR-MLDSA65")),
-        Err(_) => 0,
-    }
+    i32::from(verify(pk, msg, sig))
 }
+
+#[cfg(test)]
+mod tests;

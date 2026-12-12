@@ -1,6 +1,9 @@
 use fips204::{
     ml_dsa_65,
-    traits::{SerDes, Signer, Verifier},
+    traits::{SerDes, Signer},
+};
+use libcrux_ml_dsa::ml_dsa_65::{
+    verify as mldsa65_verify, MLDSA65Signature, MLDSA65VerificationKey,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha384};
@@ -280,10 +283,9 @@ pub fn check_leaf(tx: &Tx, spent: &[Output], j: usize, base: &[u8]) -> Result<()
     {
         return Err("merkle root".into());
     }
-    let pk = ml_dsa_65::PublicKey::try_from_bytes(w[1].as_slice().try_into().unwrap())
-        .map_err(str::to_owned)?;
-    let sig: &[u8; 3309] = w[0].as_slice().try_into().unwrap();
-    if !pk.verify(&message(base, j, &w[1]), sig, CONTEXT) {
+    let pk = MLDSA65VerificationKey::new(w[1].as_slice().try_into().unwrap());
+    let sig = MLDSA65Signature::new(w[0].as_slice().try_into().unwrap());
+    if mldsa65_verify(&pk, &message(base, j, &w[1]), CONTEXT, &sig).is_err() {
         return Err("ML-DSA signature".into());
     }
     Ok(())
