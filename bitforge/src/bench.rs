@@ -204,7 +204,7 @@ pub fn benchmark(repeats: usize) -> Result<Benchmark> {
         }
     }
     Ok(Benchmark {
-        implementation: "Bitforge, fips204 0.4.6",
+        implementation: "Bitforge, libcrux-ml-dsa 0.0.13 verifier, fips204 0.4.6 signer",
         profile: if cfg!(debug_assertions) { "debug" } else { "release" },
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
