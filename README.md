@@ -164,12 +164,20 @@ The BIP specifies the BSD 3-Clause license.
         </a>
     </td>
     <td align="center">
+        <a href="https://github.com/Cerynitius">
+            <img src="https://avatars.githubusercontent.com/u/233547861?v=4" width="100;" alt="Cerynitius"/>
+            <br />
+            <sub><b>Cerynitius</b></sub>
+        </a>
+    </td>
+    <td align="center">
         <a href="https://github.com/zjb0711">
             <img src="https://avatars.githubusercontent.com/u/141310580?v=4" width="100;" alt="zjb0711"/>
             <br />
             <sub><b>Zjb0711</b></sub>
         </a>
-    </td>
+    </td></tr>
+<tr>
     <td align="center">
         <a href="https://github.com/cao-awa">
             <img src="https://avatars.githubusercontent.com/u/103882054?v=4" width="100;" alt="cao-awa"/>
