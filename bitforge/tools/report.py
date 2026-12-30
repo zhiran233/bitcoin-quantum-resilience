@@ -12,8 +12,7 @@ root = Path(__file__).resolve().parents[1]
 directory = root/"results"
 cost_path = directory/"costs.json"
 data = json.loads(cost_path.read_text())
-rustc = shutil.which("rustc") or str(Path.home()/".cargo/bin/rustc")
-data["rustc"] = subprocess.check_output([rustc,"--version"],text=True).strip()
+
 def _detect_cpu():
     if platform.system() == "Darwin":
         try:
@@ -39,15 +38,25 @@ def _detect_cpu():
     return platform.processor() or platform.machine() or "unknown"
 
 
-data["cpu"] = _detect_cpu()
-data["measurement"] = "single-host warm validation, no statistical speedup guarantee"
-cost_path.write_text(json.dumps(data,indent=2)+"\n")
+# Preserve recorded host details when re-rendering on another machine.
+if not {"cpu", "rustc", "measurement"}.intersection(data):
+    rustc = shutil.which("rustc") or str(Path.home()/".cargo/bin/rustc")
+    data["rustc"] = subprocess.check_output([rustc,"--version"],text=True).strip()
+    data["cpu"] = _detect_cpu()
+    data["measurement"] = "single-host warm validation, no statistical speedup guarantee"
+    cost_path.write_text(json.dumps(data,indent=2)+"\n")
 with (directory/"costs.csv").open("w",newline="") as f:
     fields = [k for k in data["rows"][0] if k!="samples_ns"]
     writer = csv.DictWriter(f,fieldnames=fields)
     writer.writeheader()
     writer.writerows({k:v for k,v in row.items() if k!="samples_ns"} for row in data["rows"])
-lines = ["# Bitforge measurements","",data["cpu"]+"; "+data["rustc"]+"; release profile.","","Each case contains one transaction with the stated number of inputs. Times cover complete simulator block acceptance. Every configuration records eleven repetitions after warm-up.","","| Inputs | Threads | Median (ms) | p95 (ms) | Weight (WU) | Signed-message bytes |","| --- | --- | --- | --- | --- | --- |"]
+host = f"{data.get('cpu', 'unknown CPU')}; {data.get('rustc', 'unknown rustc')}; {data['profile']} profile."
+lines = ["# Bitforge measurements", "", host, "",
+         "Each case contains one transaction with the stated number of inputs. "
+         "Times cover complete simulator block acceptance. "
+         f"Repetitions per configuration after warm-up: {data['rows'][0]['repeats']}.", "",
+         "| Inputs | Threads | Median (ms) | p95 (ms) | Weight (WU) | Signed-message bytes |",
+         "| --- | --- | --- | --- | --- | --- |"]
 for r in data["rows"]:
     lines.append("| %d | %d | %.3f | %.3f | %d | %d |" % (r["inputs"],r["threads"],r["verify_median_ns"]/1e6,r["verify_p95_ns"]/1e6,r["block_weight"],r["message_bytes"]))
 core = json.loads((directory/"core-regtest.json").read_text())
